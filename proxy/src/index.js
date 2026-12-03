@@ -14,7 +14,7 @@
 
 /* Upstream: el server propio en el VPS. Va por nip.io, no por la IP pelada,
  * porque Cloudflare contesta "error code: 1003" cuando el host es una IP. */
-const UP = "http://179.43.134.10.nip.io:8080";
+const UP = "http://179.43.187.151.nip.io:8080";
 const GH_REPO = "cucucho-svg/resolver-ar";
 const GH_BRANCH = "main";
 
