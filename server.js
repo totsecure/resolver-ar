@@ -726,7 +726,11 @@ const TOPE_ARGOS_MS = Number(process.env.SCORING_TOPE_ARGOS_MS || 4000);
 /* NOSIS tarda 45-90s (medido 91s), asi que "~45s" era una mentira util a
  * medias. Un solo texto para los tres lugares que antes repetian el numero. */
 const ESPERA_NOSIS = 'NOSIS todavia no respondio (tarda 1-2 min). Volve a consultar en un rato.';
-const TOPE_INFORME_MS = Number(process.env.SCORING_TOPE_INFORME_MS || 6000);
+/* El dueño pidió el scoring SIEMPRE con NOSIS completo: esperar el informe en vez
+ * de responder corto y mandar al usuario a reintentar. El informe tarda 45-120s
+ * medidos, asi que el tope interior va holgado (4 min) y RODEA el race: si
+ * NOSIS da lata, el corte cae aca y no en el usuario. */
+const TOPE_INFORME_MS = Number(process.env.SCORING_TOPE_INFORME_MS || 240000);
 /* Tope para NOSIS dentro de /scoring (ver armarScoring). */
 const NOSIS_TOPE_MS = Number(process.env.SCORING_NOSIS_TOPE_MS || 4000);
 const semaforoTxt = (v) => { const n = esperadoDeNosis(v); return n == null ? '\u{2B1C}' : semaforo(n); };
@@ -1078,65 +1082,55 @@ async function armarScoring(dni, completo) {
      * BCRA. No es que "no se consulto": se probaron y no figura. */
     L.push(F('SITUACION', '\u{1F7E9} SIN HISTORIAL - ninguna de las ' + (cuitsProbados.length || 0) + ' variantes de CUIL de este DNI figura en el BCRA. Sin registro de deuda bancaria.'));
   } else {
-    if (b.estado !== 'DISPONIBLE') {
-      /* El BCRA no lo tiene (404) o esta caido (503 de mantenimiento). ARGOS
-       * sirve el informe NOSIS, que cubre esos casos con el dato REAL de NOSIS
-       * (no una conjetura). Tarda ~45s, asi que solo esta cacheado: si no esta,
-       * se encola, se advierte y se cae al mensaje gris de siempre. */
-      /* informeDeDni() es SYNC y solo lee disco: si el informe todavia no
-       * existe devuelve null al toque. El bug era precalentar() (que dispara y
-       * NO espera) y acto seguido volver a leer el disco: la lectura ocurria
-       * antes de que el informe estuviera escrito, asi que SIEMPRE caia al
-       * gris. informeFresco() SI espera, y refrescar() esta protegido por
-       * ENVUELTOS (una sola corrida por DNI), asi que esperar no duplica nada. */
-      let inf = informe.informeDeDni(dni);
-      if (!inf) {
-        /* Esperar el informe ENTERO es inviable: NOSIS tarda ~48s y el
-         * reintento puede estirarlo a 380s. Pero el caso comun (informe ya en
-         * cola o NOSIS rapido) resuelve en pocos segundos. Asi que se espera
-         * con tope y, si no llega, se sigue con el gris: el pedido ya quedo
-         * encolado y la proxima consulta lo encuentra listo. */
-        /* El tope se cuenta desde que arranco armarScoring, no desde aca: si
-         * lo contasemos desde aca se SUMARIA a los segundos ya gastados en
-         * ARGOS/NOSIS/BCRA. Y no se espera el informe entero (tarda 56-90s)
-         * porque el usuario esta mirando la pantalla. */
-        const restante = Math.max(0, TOPE_INFORME_MS - (Date.now() - arranque));
-        const tope = new Promise((r) => setTimeout(() => r(null), restante));
-        inf = await Promise.race([informe.informeFresco(dni).catch(() => null), tope]);
-      }
-      if (inf && inf.situacionBcra) {
-        /* El informe trae la situacion igual que el BCRA ("5", "Sin deudas..."),
-         * asi que se le pone la misma descripcion que a la respuesta oficial. */
-        const nSit = esperadoDeNosis(inf.situacionBcra);
-        const txtSit = nSit != null ? (SIT_BCRA[nSit] || inf.situacionBcra) : inf.situacionBcra;
-        L.push(F('SITUACION', semaforoTxt(inf.situacionBcra) + ' ' + txtSit + '  (NOSIS)'));
-        if (inf.endeudamiento) L.push(F('ENDEUDA.', inf.endeudamiento + '  (NOSIS)'));
-        if (inf.laboral) L.push(F('LABORAL', inf.laboral + '  (NOSIS)'));
-        if (inf.bureau) L.push(F('BUREAU', inf.bureau + '  (NOSIS)'));
-        if (inf.cheques) L.push(F('CHEQUES', inf.cheques + '  (NOSIS)'));
-        if (inf.nse) L.push(F('NSE', inf.nse + '  (NOSIS)'));
-        if (inf.score != null) L.push(F('SCORE NOSIS', String(inf.score) + '  (NOSIS, 1-999)'));
-        /* Sin esto, un 404 del BCRA con informe NOSIS cacheado no aclara en
-         * ningun lado que el BCRA no lo tiene: el verde "sin historial" solo
-         * se veia en el veredicto de arriba. */
-        if (b.estado === 'SIN_DATOS') L.push(F('BCRA', 'no figura en la Central de Deudores (sin historial)'));
-      } else if (b.estado === 'SIN_DATOS') {
-        L.push(F('SITUACION', '\u{1F7E9} SIN HISTORIAL - la persona no figura en la Central de Deudores del BCRA (se probaron ' + cuitsProbados.length + ' variantes de CUIL). Nunca tomo deuda bancaria, o no la tomo desde hace mucho.'
-          + (cuilFuente ? '' : '  OJO: no pudimos confirmar su CUIL con ninguna fuente, se probaron variantes derivadas del DNI.')));        L.push(F('NOSIS', ESPERA_NOSIS));
-      } else {
-        L.push(F('SITUACION', '\u{2B1C} NO DISPONIBLE (' + b.detalle + ')'));
-        L.push(F('NOSIS', ESPERA_NOSIS));
-      }
+    /* El dueño pidio NOSIS SIEMPRE (con BCRA disponible tambien): score,
+     * endeudamiento, laboral, cheques y NSE completan el scoring aunque el
+     * BCRA responda. Se espera con el tope interior y, si NOSIS no llega,
+     * queda el bloque BCRA de siempre (no se degrada a gris). */
+    let inf = informe.informeDeDni(dni);
+    if (!inf) {
+      const restante = Math.max(0, TOPE_INFORME_MS - (Date.now() - arranque));
+      const tope = new Promise((r) => setTimeout(() => r(null), restante));
+      inf = await Promise.race([informe.informeFresco(dni).catch(() => null), tope]);
     }
-    else {
-      const sit = SIT_BCRA[String(b.situacion).charAt(0)] || b.situacion;
-      L.push(F('SITUACION', semaforo(b.situacion) + ' ' + sit));
-      L.push(F('DEUDA', b.deudaTotal ? ('$' + b.deudaTotal.toLocaleString('es-AR') + ' en ' + b.entidades + ' entidad(es)') : 'sin financiaciones'));
-      if (b.detalle) L.push(F('ENTIDADES', b.detalle));
-      L.push(F('PERIODO', b.periodo));
-      if (b.denominacion) {
-        L.push(F('TITULAR', b.denominacion + (normN(b.denominacion) === normN(a.nombreCompleto) ? ' (coincide)' : ' *** NO COINCIDE CON ARGOS ***')));
+    if (inf && inf.situacionBcra) {
+      /* El informe trae la situacion igual que el BCRA ("5", "Sin deudas..."),
+       * asi que se le pone la misma descripcion que a la respuesta oficial. */
+      const nSit = esperadoDeNosis(inf.situacionBcra);
+      const txtSit = nSit != null ? (SIT_BCRA[nSit] || inf.situacionBcra) : inf.situacionBcra;
+      L.push(F('SITUACION', semaforoTxt(inf.situacionBcra) + ' ' + txtSit + '  (NOSIS)'));
+      if (inf.endeudamiento) L.push(F('ENDEUDA.', inf.endeudamiento + '  (NOSIS)'));
+      if (inf.laboral) L.push(F('LABORAL', inf.laboral + '  (NOSIS)'));
+      if (inf.bureau) L.push(F('BUREAU', inf.bureau + '  (NOSIS)'));
+      if (inf.cheques) L.push(F('CHEQUES', inf.cheques + '  (NOSIS)'));
+      if (inf.nse) L.push(F('NSE', inf.nse + '  (NOSIS)'));
+      if (inf.score != null) L.push(F('SCORE NOSIS', String(inf.score) + '  (NOSIS, 1-999)'));
+      /* Sin esto, un 404 del BCRA con informe NOSIS cacheado no aclara en
+       * ningun lado que el BCRA no lo tiene: el verde "sin historial" solo
+       * se veia en el veredicto de arriba. */
+      if (b.estado === 'SIN_DATOS') L.push(F('BCRA', 'no figura en la Central de Deudores (sin historial)'));
+      /* BCRA disponible ademas del NOSIS: el detalle de entidades completa lo
+       * que NOSIS resume en "endeudamiento". Vale para los dos estados. */
+      if (b.estado === 'DISPONIBLE') {
+        const sit = SIT_BCRA[String(b.situacion).charAt(0)] || b.situacion;
+        L.push(F('DETALLE BCRA', semaforo(b.situacion) + ' ' + sit));
+        L.push(F('DEUDA', b.deudaTotal ? ('$' + b.deudaTotal.toLocaleString('es-AR') + ' en ' + b.entidades + ' entidad(es)') : 'sin financiaciones'));
+        if (b.detalle) L.push(F('ENTIDADES', b.detalle));
+        L.push(F('PERIODO', b.periodo));
+        if (b.denominacion) {
+          L.push(F('TITULAR', b.denominacion + (normN(b.denominacion) === normN(a.nombreCompleto) ? ' (coincide)' : ' *** NO COINCIDE CON ARGOS ***')));
+        }
       }
+    } else if (b.estado === 'SIN_DATOS') {
+      L.push(F('SITUACION', '\u{1F7E9} SIN HISTORIAL - la persona no figura en la Central de Deudores del BCRA (se probaron ' + cuitsProbados.length + ' variantes de CUIL). Nunca tomo deuda bancaria, o no la tomo desde hace mucho.'
+        + (cuilFuente ? '' : '  OJO: no pudimos confirmar su CUIL con ninguna fuente, se probaron variantes derivadas del DNI.')));
+      /* NOSIS 404 = el proveedor no tiene informe para este DNI (medido: ARGOS
+       * responde {"error":"Nosis no devolvio informacion"} y no es falla
+       * nuestra). Mostrar el gris de "volve a consultar" aca es una mentira:
+       * reintentar va a dar lo mismo. Se aclara como dato, no como demora. */
+      L.push(F('NOSIS', 'sin informe para este DNI (el proveedor no tiene datos)'));
+    } else {
+      L.push(F('SITUACION', '\u{2B1C} NO DISPONIBLE (' + b.detalle + ')'));
+      L.push(F('NOSIS', ESPERA_NOSIS));
     }
   }
 

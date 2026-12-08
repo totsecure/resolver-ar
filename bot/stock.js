@@ -566,8 +566,15 @@ async function cmdInfo(chat, args) {
 async function cmdScoring(chat, args) {
   const dni = String(args[0] || '').replace(/\D/g, '');
   if (dni.length < 7) { await enviar(chat, 'Uso: /scoring 30756789'); return; }
-  /* Sin "Consultando...": tarda ~2s y el aviso previo hacia parecer que el bot
-   * mandaba de mas. Si falla, el catch de manejarStock avisa igual. */
+  /* Aviso de progreso ANTES de arrancar cuando el informe no esta cacheado:
+   * el scoring ahora espera el NOSIS completo (hasta 4 min la primera vez) y
+   * el silencio en ese lapso parece cuelgo. Con cache no molesta. */
+  try {
+    const pin = await pedir('/informe-pdf/' + dni);
+    if (pin && pin.estado === 'preparando') {
+      await enviar(chat, '🔎 Generando informe NOSIS de ' + dni + ' (tarda 1-2 min la primera vez). En cuanto esté, te mando el scoring completo.');
+    }
+  } catch (_) { /* el aviso es best-effort: si falla, seguimos igual */ }
   const t = await pedirTexto('/scoring/' + dni + '?forzar=1');
   await enviarPre(chat, t);
 }
@@ -576,6 +583,13 @@ async function cmdScoring(chat, args) {
 async function cmdCompleto(chat, args) {
   const dni = String(args[0] || '').replace(/\D/g, '');
   if (dni.length < 7) { await enviar(chat, 'Uso: /completo 30756789'); return; }
+  /* Mismo aviso de progreso que /scoring: puede esperar NOSIS entero. */
+  try {
+    const pin = await pedir('/informe-pdf/' + dni);
+    if (pin && pin.estado === 'preparando') {
+      await enviar(chat, '🔎 Generando informe NOSIS de ' + dni + ' (tarda 1-2 min la primera vez). Ya arranco con el resto.');
+    }
+  } catch (_) { /* best-effort */ }
   const t = await pedirTexto('/completo/' + dni + '?forzar=1');
   await enviarPre(chat, t);
 }
@@ -809,7 +823,7 @@ const ENCURSO = new Set();
 /* Tope del comando: DEBE quedar por encima del timeout interno de los fetch
  * (12s x2 intentos = 24s), si no el race vence primero y deja corriendo en
  * segundo plano un zombie que sigue mandando mensajes al chat. */
-const TOPE_MS = Number(process.env.BOT_TOPE_MS || 55000);
+const TOPE_MS = Number(process.env.BOT_TOPE_MS || 300000);
 export async function manejarStock(chatId, cmd, args = [], payload = '') {
   const _raw = String(cmd || '').toLowerCase();
   const c = ALIAS[_raw] || _raw;
