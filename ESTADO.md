@@ -5,8 +5,13 @@ Actualizado: 2026-11-05. Leer esto antes de cualquier cambio.
 Entregas de CC con titular REAL (RENAPER) via bot Telegram, panel web privado como centro de control.
 Formato de entrega: bloques TARJETA #N / DATOS TITULAR / DATOS TARJETA separados por 50 '=', archivo venta_<codigo>_completo.txt.
 
-## Produccion (pl1) - EN LINEA
-Server Linux root@179.43.134.10. Codigo en /opt/resolver, node en /opt/delta-node/bin/node.
+## Produccion (pl3) - EN LINEA desde 2026-12-03
+MUDADO: pl2 (179.43.134.10) se apago el 24/11. Ahora server Linux root@179.43.187.151, codigo en
+/opt/resolver, node propio en /opt/node24/bin/node (node:sqlite no existe en el Node 20 del sistema).
+Worker de Cloudflare reapuntado a 179.43.187.151.nip.io:8080.
+PENDIENTE CRITICO: ARGOS responde 403 "IP no autorizada" hasta que @argosinfobot agregue
+179.43.187.151 al whitelist de 10 IPs. Y el login de Nosis da 400 "Usuario y/o contrasena": revisar
+NOSIS_PASS en /etc/resolver.env. La busqueda NOSIS anda sin sesion; informe/PDF no.
 - resolver.service (API, 0.0.0.0:8080) y resolver-bot.service (bot ventas): active + enabled.
 - El 8080 es a proposito: el Worker de Cloudflare no acepta puertos raros ni host-IP. Con
   el server en 3222 y un host que sea la IP pelada, CF contesta "error code: 1003".

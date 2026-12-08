@@ -287,3 +287,8 @@ La cobertura se cachea 7 días en `datos/cobertura.json`.
 lib/stock.js (inventario), lib/bininfo.js (BIN checker con cache), bot/stock.js (comandos).
 Tras cambiar cualquier archivo de lib/ o bot/: bash scripts/server.sh --force y bash scripts/bot.sh.
 Formato de entrega: bloques separados por 50 '=' (SEPARADOR en lib/lote.js).
+
+## pl3 — regla corta (doctrina completa: /Volumes/Boveda/sin-censura/PL3-SALUD.md)
+Trabajo largo en pl3 SIEMPRE via `/opt/resolver/scripts/lanzador-acotado.sh` (techo RAM + TTL).
+Antes: `free -m`. Swap >300MB WARN / >420MB el vigilante corta batchs nuestros. Nada productivo
+en /tmp. Banner SSH timeout = RAM exhausta (no es red: reintentar cada 90s, no martillar).
