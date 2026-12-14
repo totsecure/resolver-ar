@@ -1,0 +1,51 @@
+MAIL PARA APISTORE / PCNT — PEDIDO DE TRIAL Y HOST REAL (S2)
+============================================================
+
+Para: info@pcnt.io; contacto@pcnt.io; ventas@pcnt.io; comercial@pcnt.io; soporte@pcnt.io
+Asunto: Consulta comercial y técnica — API apistore (host real, trial y precios)
+
+Cuerpo
+------
+Buen día. Estoy interesado en la API de apistore (documentación publicada en
+https://apistore.pcnt.io) para validación de identidad en un sistema privado de
+venta y control de tarjetas en Argentina.
+
+La documentación indica que la API vive en https://apistore.pcnt.io, pero al
+probar ese host encuentro que:
+  - los GET devuelven el HTML de la documentación (130 KB) para cualquier path;
+  - los POST a /v1/login/jwt devuelven 405 de nginx;
+  - api.pcnt.io, api.apistore.pcnt.io, app.pcnt.io, gateway.pcnt.io y
+    services.pcnt.io no resuelven por DNS.
+Parece un sitio estático de documentación y no el gateway de la API.
+
+Les pido por favor:
+  1. La URL base real de la API (host y path) y cómo autenticarse
+     (¿POST /v1/login/jwt con username/password? ¿header Authorization: JWT?).
+  2. Un trial o credenciales de prueba para validar:
+     - GET /v1/information/person-renaper/{dni}/gender/{M|F}
+       (nacimiento, domicilio, ejemplar, vencimiento, id_tramite_principal)
+     - GET /v1/information/person/{cuit} (AFIP: birth_date, domicilio)
+     - POST /v1/information/barcode (procedure_number de 11 dígitos)
+  3. Precio por consulta y por volumen (por ejemplo 1.000, 10.000 y 100.000
+     consultas/mes), moneda y si incluye impuestos.
+  4. Mínimo mensual o compromiso mínimo.
+  5. Límite de requests por segundo y por día.
+  6. Si existe un endpoint por lote (batch) y su formato/límite.
+  7. Forma de pago y facturación (factura A/B, CUIT, plazo).
+
+Uso previsto: consultas puntuales al vender una tarjeta, con caché permanente
+para no repetir el mismo DNI. Volumen estimado inicial: 500 a 2.000 consultas
+por mes, con posibilidad de crecer.
+
+Quedo atento. Gracias.
+
+Notas para el dueño (no enviar)
+--------------------------------
+- El dominio pcnt.io tiene MX en Google Workspace (aspmx.l.google.com), así que
+  las casillas @pcnt.io pueden existir, pero no se pudieron verificar sin enviar.
+  Mandar a las 5 direcciones en copia oculta (CCO) para no exponerlas.
+- Si rebotan, buscar "Poincenot" / "PCNT" en LinkedIn y escribir por mensaje
+  directo. La doc no publica contacto ni WhatsApp.
+- La doc fue generada con aglio (github.com/danielgtaylor/aglio) y no incluye
+  metadatos de la empresa.
+- No hay endpoint alternativo conocido: el host de la API no está publicado.

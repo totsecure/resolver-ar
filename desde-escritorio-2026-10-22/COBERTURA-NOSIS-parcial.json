@@ -1,0 +1,71 @@
+{
+  "fecha": "2026-10-22T15:39:00.233Z",
+  "pedidas": 20,
+  "muestra": 20,
+  "procesadas": 11,
+  "con": 11,
+  "sin": 0,
+  "error": 0,
+  "captcha": true,
+  "motivos": {
+    "captcha": 1
+  },
+  "ultimos": [
+    {
+      "dni": "40548874",
+      "cuit": "20405488745",
+      "nombre": "Dominguez Geronimo Agustin"
+    },
+    {
+      "dni": "25422478",
+      "cuit": "27254224788",
+      "nombre": "Font Paola"
+    },
+    {
+      "dni": "31977901",
+      "cuit": "27319779014",
+      "nombre": "Monedero Leandro"
+    },
+    {
+      "dni": "12656929",
+      "cuit": "27126569292",
+      "nombre": "Maranzana Susana Angela"
+    },
+    {
+      "dni": "22764408",
+      "cuit": "20227644088",
+      "nombre": "Ronchi Carlos Martin"
+    },
+    {
+      "dni": "41015273",
+      "cuit": "20410152739",
+      "nombre": "Noblega Kutscherauer Matias"
+    },
+    {
+      "dni": "40668601",
+      "cuit": "27406686014",
+      "nombre": "Ridolfi Sol Milena"
+    },
+    {
+      "dni": "30353647",
+      "cuit": "24303536473",
+      "nombre": "Lucca Pedro Javier"
+    },
+    {
+      "dni": "18347376",
+      "cuit": "27183473765",
+      "nombre": "Ossola Fabiana Andrea"
+    },
+    {
+      "dni": "28524753",
+      "cuit": "20285247536",
+      "nombre": "Tauler Sebastian Andres"
+    },
+    {
+      "dni": "30738270",
+      "cuit": "23307382709",
+      "nombre": "Caceres Mauricio Javier"
+    }
+  ],
+  "captcha_intentos": 6
+}

@@ -29,7 +29,7 @@ export function real(dni) {
   const out = {};
   try {
     const r = renaper.leer(d);
-    if (r && ['REAL_RENAPER', 'MANUAL', 'TEXTO_REFERENCIA'].includes(String(r.fuente || '').toUpperCase())) {
+    if (r && r.fuente && r.fuente !== 'AUSENTE') {
       if (r.nroTramite) out.nroTramite = r.nroTramite;
       if (r.fechaNac) out.fechaNac = r.fechaNac;
       if (r.direccion) out.direccion = r.direccion;

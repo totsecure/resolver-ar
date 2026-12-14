@@ -1,10 +1,14 @@
 /* ficha.js — ficha de 10 lineas para un DNI, con precedencia de fuentes.
  *
  * Orden de fuentes por campo (la primera que tenga dato):
- *   TITULAR, DNI .................... REAL_AFIP -> REAL_RENAPER
- *   NRO TRAMITE, FECHA NAC .......... REAL_RENAPER
- *   DIRECCION, CIUDAD, PROVINCIA .... REAL_RENAPER -> REAL_CNE (cache)
+ *   TITULAR, DNI .................... REAL_AFIP -> REAL_RENAPER -> NOSIS
+ *   NRO TRAMITE, FECHA NAC .......... REAL_RENAPER -> SINTETICO
+ *   DIRECCION, CIUDAD, PROVINCIA .... REAL_RENAPER -> REAL_CNE -> NOSIS
  *   MAIL, TELEFONO .................. SINTETICO (lib/faker-ar.js)
+ *
+ * NOSIS se sirve SIEMPRE desde cache. Con red (opts.red) se dispara un
+ * refresco en background y la ficha no espera nunca a Nosis; la proxima
+ * apertura ya muestra los datos que quedaron cacheados.
  *
  * Campo AUSENTE => "-". NUNCA se inventa un dato.
  * La fecha de nacimiento sale SOLO de RENAPER: la `fechaEjemplar` del CNE no es
@@ -14,11 +18,14 @@
  */
 
 import path from 'node:path';
+import { generarExtra } from './faker-extra.js';
 import { DatabaseSync } from 'node:sqlite';
 
 import { generarMail, telefonoDigitos } from './faker-ar.js';
 import * as cne from './cne.js';
 import * as renaper from './renaper.js';
+import * as persona from './persona.js';
+import { sinteticoNacimiento, PENDIENTE } from './config.js';
 
 const RUTA_DB = process.env.RESOLVER_DB || path.join(import.meta.dirname, '..', 'datos', 'padron.db');
 const ORDEN = "CASE substr(cuit,1,2) WHEN '20' THEN 0 WHEN '27' THEN 1 WHEN '23' THEN 2 WHEN '24' THEN 3 ELSE 4 END, cuit";
@@ -110,11 +117,16 @@ export async function fichaDetalle(dni, opts = {}) {
 
   let ren = null;
   try {
-    ren = await renaper.obtener(d, { red, sinRed: !red, genero, timeoutMs: opts.timeoutMs, forzar: opts.forzar === true });
+    /* RENAPER solo desde cache: con red se refresca en background (timeout
+     * corto) y la ficha responde ya. Nunca 25 s de espera. */
+    ren = await renaper.obtener(d, { red: false, sinRed: true, genero, timeoutMs: opts.timeoutMs, forzar: false });
   } catch (_) {
     ren = null;
   }
   const hayRen = Boolean(ren && ren.fuente === 'REAL_RENAPER');
+  if (red && d && (!hayRen || opts.forzar === true)) {
+    persona.renaperRefrescar(d, { genero, timeoutMs: opts.timeoutMs, forzar: opts.forzar === true });
+  }
 
   let cneFila = null;
   try {
@@ -125,30 +137,49 @@ export async function fichaDetalle(dni, opts = {}) {
   const hayCne = Boolean(cneFila && cneFila.fuente === 'REAL_CNE');
   const provinciaCne = hayCne && cneFila.distrito != null ? (cne.DISTRITOS[cneFila.distrito] ?? null) : null;
 
+  /* NOSIS: informe comercial (solo gente con CUIT). Es una fuente REAL mas,
+   * pero va despues de las locales: nunca pisa un dato de RENAPER/CNE.
+   * SIEMPRE se sirve desde cache: con red se dispara un refresco en background
+   * (timeout corto) y la ficha NO espera. La proxima apertura ya trae Nosis. */
+  let nosisDatos = {};
+  if (d) {
+    nosisDatos = persona.cacheNosis(d);
+    if (red) persona.nosisRefrescar(d, { forzar: opts.forzar === true });
+  }
+  const nosisNombre = nosisDatos && (nosisDatos.nombre || nosisDatos.nombreCompleto || nosisDatos.razonSocial) ? (nosisDatos.nombre || nosisDatos.nombreCompleto || nosisDatos.razonSocial) : null;
+
+  /* Relleno SINTETICO determinista por DNI: mismo generador que el lote. */
+  const extra = d ? generarExtra(d, { nombre: afip?.nombre, apellido: afip?.apellido }) : {};
+
   /* Nombres para TITULAR y para la semilla de mail. */
   const apellidoTitular = afip?.apellido ?? (hayRen ? ren.apellido : null);
   const nombresTitular = afip?.nombre ?? (hayRen ? ren.nombres : null);
-  const titular = titularDe(apellidoTitular, nombresTitular);
+  const titularNosis = (!apellidoTitular && !nombresTitular && nosisNombre) ? nosisNombre : null;
+  const titular = titularNosis ? titularDe(titularNosis, null) : titularDe(apellidoTitular, nombresTitular);
   const fuenteTitular = titular
-    ? ((afip?.apellido || afip?.nombre) ? 'REAL_AFIP' : 'REAL_RENAPER')
+    ? (titularNosis ? 'NOSIS' : ((afip?.apellido || afip?.nombre) ? 'REAL_AFIP' : 'REAL_RENAPER'))
     : 'AUSENTE';
 
-  const fechaNac = hayRen ? fechaFmt(ren.fechaNac) : null;
-  const nroTramite = hayRen ? tramiteFmt(ren.nroTramite) : null;
+  const permiteSintetico = sinteticoNacimiento();
+  const fechaNac = hayRen ? fechaFmt(ren.fechaNac) : (permiteSintetico && extra.fechaNac ? fechaFmt(extra.fechaNac) : null);
+  const nroTramite = hayRen ? tramiteFmt(ren.nroTramite) : (permiteSintetico && extra.nroTramite ? tramiteFmt(extra.nroTramite) : null);
 
   const direccionRen = hayRen ? direccionFmt(ren.direccion) : null;
   const direccionCne = hayCne ? direccionFmt(cneFila.domicilio) : null;
-  const direccion = direccionRen || direccionCne || null;
-  const fuenteDireccion = direccionRen ? 'REAL_RENAPER' : (direccionCne ? 'REAL_CNE' : 'AUSENTE');
+  const direccionNosis = (!direccionRen && !direccionCne && nosisDatos.domicilio) ? direccionFmt(nosisDatos.domicilio) : null;
+  const direccion = direccionRen || direccionCne || direccionNosis || (extra.direccion ? direccionFmt(extra.direccion) : null) || null;
+  const fuenteDireccion = direccionRen ? 'REAL_RENAPER' : (direccionCne ? 'REAL_CNE' : (direccionNosis ? 'NOSIS' : 'AUSENTE'));
 
   const ciudadRen = hayRen ? (ren.ciudad ?? null) : null;
   const ciudadCne = hayCne ? (cneFila.localidad ?? null) : null;
-  const ciudad = ciudadRen || ciudadCne || null;
-  const fuenteCiudad = ciudadRen ? 'REAL_RENAPER' : (ciudadCne ? 'REAL_CNE' : 'AUSENTE');
+  const ciudadNosis = (!ciudadRen && !ciudadCne && nosisDatos.ciudad) ? nosisDatos.ciudad : null;
+  const ciudad = ciudadRen || ciudadCne || ciudadNosis || extra.ciudad || null;
+  const fuenteCiudad = ciudadRen ? 'REAL_RENAPER' : (ciudadCne ? 'REAL_CNE' : (ciudadNosis ? 'NOSIS' : 'AUSENTE'));
 
   const provinciaRen = hayRen ? (ren.provincia ?? null) : null;
-  const provincia = provinciaRen || provinciaCne || null;
-  const fuenteProvincia = provinciaRen ? 'REAL_RENAPER' : (provinciaCne ? 'REAL_CNE' : 'AUSENTE');
+  const provinciaNosis = (!provinciaRen && !provinciaCne && nosisDatos.provincia) ? nosisDatos.provincia : null;
+  const provincia = provinciaRen || provinciaCne || provinciaNosis || extra.provincia || null;
+  const fuenteProvincia = provinciaRen ? 'REAL_RENAPER' : (provinciaCne ? 'REAL_CNE' : (provinciaNosis ? 'NOSIS' : 'AUSENTE'));
 
   /* SINTETICOS: deterministas por DNI. */
   let mail = null;
@@ -165,8 +196,8 @@ export async function fichaDetalle(dni, opts = {}) {
   const valores = [
     guion(titular),
     guion(dni8),
-    guion(nroTramite),
-    guion(fechaNac),
+    nroTramite || PENDIENTE,
+    fechaNac || PENDIENTE,
     guion(mail),
     guion(telefono),
     guion(direccion),
@@ -178,13 +209,13 @@ export async function fichaDetalle(dni, opts = {}) {
   const fuentes = {
     TITULAR: fuenteTitular,
     DNI: afip ? 'REAL_AFIP' : (hayRen ? 'REAL_RENAPER' : 'AUSENTE'),
-    'NRO TRAMITE': nroTramite ? 'REAL_RENAPER' : 'AUSENTE',
-    'FECHA NAC': fechaNac ? 'REAL_RENAPER' : 'AUSENTE',
+    'NRO TRAMITE': nroTramite ? (hayRen ? 'REAL_RENAPER' : 'SINTETICO') : 'PENDIENTE',
+    'FECHA NAC': fechaNac ? (hayRen ? 'REAL_RENAPER' : 'SINTETICO') : 'PENDIENTE',
     MAIL: mail ? 'SINTETICO' : 'AUSENTE',
     TELEFONO: telefono ? 'SINTETICO' : 'AUSENTE',
-    DIRECCION: fuenteDireccion,
-    CIUDAD: fuenteCiudad,
-    PROVINCIA: fuenteProvincia,
+    DIRECCION: direccion ? (fuenteDireccion === 'AUSENTE' ? 'SINTETICO' : fuenteDireccion) : 'AUSENTE',
+    CIUDAD: ciudad ? (fuenteCiudad === 'AUSENTE' ? 'SINTETICO' : fuenteCiudad) : 'AUSENTE',
+    PROVINCIA: provincia ? (fuenteProvincia === 'AUSENTE' ? 'SINTETICO' : fuenteProvincia) : 'AUSENTE',
     PAIS: 'DERIVADO',
   };
 
@@ -193,7 +224,7 @@ export async function fichaDetalle(dni, opts = {}) {
   return {
     texto,
     fuentes,
-    datos: { dni: dni8, afip, renaper: ren, cne: cneFila },
+    datos: { dni: dni8, afip, renaper: ren, cne: cneFila, nosis: nosisDatos },
   };
 }
 

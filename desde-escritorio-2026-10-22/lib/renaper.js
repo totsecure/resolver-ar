@@ -30,7 +30,7 @@ export const TTL_DIAS = Number(process.env.RENAPER_TTL_DIAS || 365);
 const API_KEY_DEFAULT = 'sk_renaper_inventario_2025_secret_key';
 const API_KEY = process.env.RENAPER_API_KEY || API_KEY_DEFAULT;
 const CAMINO = process.env.RENAPER_PATH || '/renaper/{dni}/{genero}';
-const TIMEOUT_MS = Number(process.env.RENAPER_TIMEOUT_MS || 60000);
+const TIMEOUT_MS = Number(process.env.RENAPER_TIMEOUT_MS || 25000);
 
 const RAIZ = path.join(import.meta.dirname, '..');
 const RUTA_DB = process.env.RESOLVER_DB || path.join(RAIZ, 'datos', 'padron.db');
@@ -267,7 +267,7 @@ export function interpretar(payload) {
     || (typeof j.error === 'string' && j.error !== '' && j.error.toLowerCase() !== 'false');
   /* descripcionError viene SIEMPRE ('DNI/PAS Firmado'): solo es error si codigoError != 200. */
   const motivoError = (Number.isFinite(cod) && cod !== 200 ? (texto(j.descripcionError) || 'codigoError ' + cod) : null)
-    || (errorFlag ? (texto(j.mensaje) || texto(j.message) || 'error del servicio') : null);
+    || (errorFlag ? (texto(j.descripcionError) || texto(j.mensaje) || texto(j.message) || 'error del servicio') : null);
   if (motivoError) return { ...vacio, motivo: motivoError };
 
   const dom = (j.domicilio && typeof j.domicilio === 'object') ? j.domicilio : null;
@@ -287,7 +287,7 @@ export function interpretar(payload) {
     calle,
     numeroCalle: numero,
     ciudad: (dom ? texto(dom.localidad) : null) || texto(j.ciudad) || texto(j.municipio),
-    provincia: (dom ? texto(dom.provincia) : null) || texto(j.provincia),
+    provincia: (dom ? texto(dom.provincia) : null) || texto(j.provincia) || (texto(j.municipio) ? String(j.municipio).replace(/_+/g, ' ').replace(/ CAPITAL$/, '').trim() : null),
     cpostal: (dom ? texto(dom.codigoPostal) : null) || texto(j.cpostal),
     cuilRenaper: texto(j.cuil) || null,
     sexo: texto(j.sexo),
@@ -442,6 +442,18 @@ export async function obtener(dni, opts = {}) {
       guardar(d, { fuente: 'AUSENTE' }, {
         crudo: { error: '404', genero: null },
         ttlDias: Number(process.env.RENAPER_TTL_AUSENTE_DIAS || 2),
+        fuente: 'AUSENTE',
+        genero: null,
+      });
+    } catch (_) {}
+  }
+  /* 200 con error adentro, o 5xx: cache corto para no colgar cada ficha
+   * mientras el servicio esta caido. */
+  if (r.http === 200 || (Number(r.http) >= 500)) {
+    try {
+      guardar(d, { fuente: 'AUSENTE' }, {
+        crudo: { error: r.motivo || 'falla' },
+        ttlDias: Number(process.env.RENAPER_TTL_FALLA_DIAS || 1),
         fuente: 'AUSENTE',
         genero: null,
       });

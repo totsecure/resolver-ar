@@ -11,12 +11,13 @@
 
 import path from 'node:path';
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { armarBloque, SEPARADOR } from './lote.js';
+import { armarBloque, SEPARADOR, normalizarTitular } from './lote.js'; import * as persona from './persona.js';
 
 const RUTA = process.env.RESOLVER_STOCK_DB || path.join(import.meta.dirname, '..', 'datos', 'stock.db');
 export const ETIQUETA_DEFECTO = 'Saldeadas';
-export const ESTADOS = ['DISPONIBLE', 'RESERVADA', 'VENDIDA', 'BAJA'];
+export const ESTADOS = ['DISPONIBLE', 'RESERVADA', 'PAGADA', 'VENDIDA', 'BAJA', 'RECLAMADA', 'ANULADA', 'REVISION'];
 
 let db = null;
 
@@ -55,9 +56,39 @@ export function base() {
   col('cc', 'reservado_por', 'TEXT');
   col('cc', 'reservado_el', 'TEXT');
   col('cc', 'reserva_vence', 'TEXT');col('cc', 'codigo_venta', 'TEXT');
+  /* Campos de la carga masiva del panel (fase analizar/confirmar). */
+  col('cc', 'codigo', 'TEXT');
+  col('cc', 'huella', 'TEXT');
+  col('cc', 'numero_mask', 'TEXT');
+  col('cc', 'luhn_ok', 'INTEGER');
+  col('cc', 'largo_ok', 'INTEGER');
+  col('cc', 'venc_mm', 'TEXT');
+  col('cc', 'venc_yy', 'TEXT');
+  col('cc', 'dias_para_vencer', 'INTEGER');
+  col('cc', 'vencida', 'INTEGER');
+  col('cc', 'lote_id', 'INTEGER');
+  col('cc', 'precio_sugerido', 'INTEGER');
+  /* Columnas que el panel agrega; se aseguran aca para una base nueva. */
+  col('cc', 'banco', 'TEXT');
+  col('cc', 'pais', 'TEXT');
+  col('cc', 'pais2', 'TEXT');
+  col('cc', 'tipo', 'TEXT');
+  col('cc', 'nivel', 'TEXT');
+  col('cc', 'zip', 'TEXT');
+  col('cc', 'refund', 'INTEGER DEFAULT 1');
+  col('cc', 'precio_num', 'INTEGER');
+  db.exec('CREATE TABLE IF NOT EXISTS lotes_cc(' +
+    'id INTEGER PRIMARY KEY AUTOINCREMENT, nombre TEXT, archivo TEXT, ' +
+    'total INTEGER DEFAULT 0, ok INTEGER DEFAULT 0, duplicadas INTEGER DEFAULT 0, ' +
+    'invalidas INTEGER DEFAULT 0, estado TEXT, creado TEXT, meta TEXT)');
+  db.exec('CREATE TABLE IF NOT EXISTS precios(bin TEXT PRIMARY KEY, precio INTEGER NOT NULL, moneda TEXT, actualizado TEXT)');
+  db.exec('CREATE TABLE IF NOT EXISTS bininfo(bin TEXT PRIMARY KEY, marca TEXT, tipo TEXT, nivel TEXT, banco TEXT, pais TEXT, pais2 TEXT, moneda TEXT, json TEXT, fuente TEXT, actualizado TEXT)');
   db.exec('CREATE INDEX IF NOT EXISTS idx_cc_estado ON cc(estado)');
   db.exec('CREATE INDEX IF NOT EXISTS idx_cc_ref ON cc(bin, ref)');
   db.exec('CREATE INDEX IF NOT EXISTS idx_cc_codigo ON cc(codigo_venta)');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_cc_huella ON cc(huella) WHERE huella IS NOT NULL');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_cc_codigo_publico ON cc(codigo) WHERE codigo IS NOT NULL');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_cc_lote_id ON cc(lote_id)');
   return db;
 }
 
@@ -90,8 +121,156 @@ export function luhn(n) {
 
 export function mascara(n) {
   const s = soloDigitos(n);
-  return s.slice(0, 8) + 'xxxx' + s.slice(-4);
+  return s.length <= 12 ? s : s.slice(0, 8) + 'xxxx' + s.slice(-4);
 }
+
+/* ---------------------- carga masiva del panel ---------------------------- */
+/* Codigo publico corto: base32 sin caracteres ambiguos (0/O/1/I/L). */
+const ALFABETO = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
+
+export function codigoCorto(largo = 7) {
+  const b = crypto.randomBytes(largo);
+  let s = '';
+  for (let i = 0; i < largo; i++) s += ALFABETO[b[i] % ALFABETO.length];
+  return s;
+}
+
+export const huellaDe = (n) => crypto.createHash('sha256').update(soloDigitos(n)).digest('hex');
+
+/* 4111 **** **** 1234 (mantiene el numero completo en la base). */
+export function mascaraBonita(n) {
+  const s = soloDigitos(n);
+  if (s.length < 10) return s;
+  return s.slice(0, 4) + ' **** **** ' + s.slice(-4);
+}
+
+/** Normaliza vencimiento a {mm:'07', yy:'2028'}. Acepta 7, 07, 2028, 28. */
+export function normalizarVenc(mes, anio) {
+  const m = soloDigitos(mes);
+  let mm = m.slice(-2).padStart(2, '0');
+  if (!m || Number(mm) < 1 || Number(mm) > 12) mm = null;
+  let y = soloDigitos(anio);
+  if (y.length === 2) y = '20' + y;
+  const yy = y.length === 4 ? y : null;
+  return { mm, yy };
+}
+
+/** Dias hasta el fin del mes de vencimiento (negativo = vencida). */
+export function diasParaVencer(mm, yy) {
+  if (!mm || !yy) return null;
+  const fin = new Date(Number(yy), Number(mm), 0, 23, 59, 59).getTime();
+  return Math.ceil((fin - Date.now()) / 86400000);
+}
+
+const CAMPOS_CABECERA = [
+  ['numero', /^(numero|n[uú]mero|card|pan|tarjeta|cc)$/i],
+  ['venc', /^(venc|vencimiento|exp|expira| expiry)$/i],
+  ['mes', /^(mes|mm|month)$/i],
+  ['anio', /^(anio|año|ano|yy|year)$/i],
+  ['cvv', /^(cvv|cvc|codigo|c[oó]digo|cod)$/i],
+  ['titular', /^(titular|nombre|holder|name)$/i],
+  ['dni', /^(dni|documento|doc)$/i],
+  ['banco', /^(banco|bank|emisor)$/i],
+  ['precio', /^(precio|price|valor|importe)$/i],
+  ['nota', /^(nota|notas|obs|observacion|observaci[oó]n)$/i],
+];
+
+function mapaCabecera(linea) {
+  const tokens = linea.split(/\s*[|;\t,]\s*/).map((t) => t.trim().replace(/^["']|["']$/g, ''));
+  if (tokens.length < 2) return null;
+  const mapa = {};
+  let reconocidos = 0;
+  tokens.forEach((t, i) => {
+    for (const [campo, re] of CAMPOS_CABECERA) {
+      if (re.test(t)) { if (!(campo in mapa)) { mapa[campo] = i; reconocidos++; } break; }
+    }
+  });
+  return reconocidos >= 2 ? mapa : null;
+}
+
+function esCvv(t) { return /^\d{3,4}$/.test(t); }
+function esDni(t) { return /^\d{7,8}$/.test(t) || /^\d{2}\.?\d{3}\.?\d{3}$/.test(t); }
+
+function vencDeToken(t) {
+  const m = String(t).match(/^(\d{1,2})\s*[\/\-.]\s*(\d{2}|\d{4})$/);
+  if (!m) return null;
+  return normalizarVenc(m[1], m[2]);
+}
+
+/**
+ * Parser flexible: acepta | ; tab , o espacios, con o sin cabecera.
+ * Campos: numero, venc (MM/YY), cvv, titular, dni, banco, precio, nota.
+ * Devuelve filas crudas; la validacion la hace cargar().
+ */
+export function parsearEntradaFlexible(texto) {
+  const lineas = String(texto == null ? '' : texto).split(/\r?\n/);
+  const out = [];
+  let cabecera = null;
+  let primera = true;
+  for (const cruda of lineas) {
+    let s = cruda.replace(/^\uFEFF/, '').trim();
+    if (!s || s.charAt(0) === '#') continue;
+    if (primera) {
+      primera = false;
+      const m = mapaCabecera(s);
+      if (m) { cabecera = m; continue; }
+    }
+    const fuertes = s.split(/\s*[|;\t,]\s*/).map((x) => x.trim()).filter(Boolean);
+    const tokens = fuertes.length > 1 ? fuertes : s.split(/\s+/).filter(Boolean);
+    const f = { linea: cruda, numero: null, mes: null, anio: null, cvv: null, titular: null, dni: null, banco: null, precio: null, notas: null };
+
+    if (cabecera) {
+      const get = (campo) => (cabecera[campo] != null ? (tokens[cabecera[campo]] || '').trim() : '');
+      f.numero = get('numero');
+      f.cvv = get('cvv');
+      f.titular = get('titular');
+      f.dni = get('dni');
+      f.banco = get('banco');
+      f.precio = get('precio') || null;
+      f.notas = get('nota') || null;
+      if (cabecera.venc != null) {
+        const v = vencDeToken(get('venc'));
+        if (v) { f.mes = v.mm; f.anio = v.yy; }
+      } else {
+        f.mes = get('mes') || null;
+        f.anio = get('anio') || null;
+      }
+    } else {
+      /* Sin cabecera: detectar por patron. El numero es el token mas largo
+       * que pase Luhn; si ninguno pasa, el mas largo de 12-19 digitos. */
+      let idxNumero = -1;
+      let mejorLuhn = -1;
+      let mejorLargo = -1;
+      tokens.forEach((t, i) => {
+        const d = soloDigitos(t);
+        if (d.length < 12 || d.length > 19) return;
+        if (luhn(d) && d.length > mejorLuhn) { mejorLuhn = d.length; idxNumero = i; }
+        if (d.length > mejorLargo) mejorLargo = d.length;
+      });
+      if (idxNumero < 0) {
+        tokens.forEach((t, i) => {
+          const d = soloDigitos(t);
+          if (d.length >= 12 && d.length <= 19 && d.length === mejorLargo) idxNumero = idxNumero < 0 ? i : idxNumero;
+        });
+      }
+      if (idxNumero >= 0) f.numero = tokens[idxNumero];
+
+      tokens.forEach((t, i) => {
+        if (i === idxNumero) return;
+        if (!f.mes && vencDeToken(t)) { const v = vencDeToken(t); f.mes = v.mm; f.anio = v.yy; return; }
+        if (!f.cvv && esCvv(t)) { f.cvv = t; return; }
+        if (!f.dni && esDni(t)) { f.dni = t; return; }
+        if (!f.precio && /^\$?\d{1,6}([.,]\d{1,2})?$/.test(t)) { f.precio = t; return; }
+        if (!f.titular && /[A-Za-zÁÉÍÓÚÑáéíóúñ]{2,}/.test(t) && !f.banco) { f.titular = t; return; }
+        if (!f.banco && /[A-Za-zÁÉÍÓÚÑáéíóúñ]{2,}/.test(t)) { f.banco = t; return; }
+        if (!f.notas) f.notas = t;
+      });
+    }
+    out.push(f);
+  }
+  return out;
+}
+
 
 export function saldoANumero(txt) {
   const s = String(txt === null || txt === undefined ? '' : txt).trim().toLowerCase().replace(/\s/g, '').replace(',', '.');
@@ -137,31 +316,116 @@ export function parsearLineasCarga(texto) {
 
 export function cargar(entrada, opts = {}) {
   const d = base();
-  const lineas = typeof entrada === 'string' ? parsearLineasCarga(entrada) : entrada;
+  const flexible = opts.flexible === true || opts.fase !== undefined || opts.columnas !== undefined;
+  const lineas = typeof entrada === 'string'
+    ? (flexible ? parsearEntradaFlexible(entrada) : parsearLineasCarga(entrada))
+    : entrada;
   const usuario = opts.usuario || null;
   const chat_id = opts.chat_id || null;
-  const lote = opts.lote || ahora().slice(0, 19).replace('T', ' ');
-  const res = { nuevas: 0, duplicadas: [], invalidas: [], ids: [] };
-  const ins = d.prepare(
-    'INSERT INTO cc(numero, mes, anio, cvv, bin, marca, saldo_disp, saldo_total, ' +
-    'saldo_disp_num, saldo_total_num, moneda, etiqueta, lote, notas, creado, ref) ' +
-    'VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)'
-  );
-  for (const l of lineas) {
-    const numero = soloDigitos(l.numero);
-    if (!numero) { res.invalidas.push({ numero: l.numero || '(vacio)', motivo: 'vacio' }); continue; }
-    if (!luhn(numero)) { res.invalidas.push({ numero: numero, motivo: 'luhn' }); continue; }
-    const ya = d.prepare('SELECT id, estado, vendido_el FROM cc WHERE numero = ?').get(numero);
-    if (ya) { res.duplicadas.push({ numero: numero, estado: ya.estado, vendido_el: ya.vendido_el }); continue; }
-    const bin = binDe(numero);
-    const prev = d.prepare('SELECT MAX(ref) m FROM cc WHERE bin = ?').get(bin);
-    const ref = (prev && prev.m ? prev.m : 0) + 1;
-    const info = ins.run(numero, l.mes, l.anio, l.cvv, bin, marcaDe(numero), l.saldo_disp, l.saldo_total, saldoANumero(l.saldo_disp), saldoANumero(l.saldo_total), opts.moneda || 'CLP', opts.etiqueta || ETIQUETA_DEFECTO, lote, l.notas, ahora(), ref);
-    const id = Number(info.lastInsertRowid);
-    mov(id, 'CARGA', usuario, chat_id, 'lote=' + lote + ' bin=' + bin + ' ref=' + ref);
-    res.nuevas += 1;
-    res.ids.push(id);
+  const lote = opts.lote || opts.nombre || ahora().slice(0, 19).replace('T', ' ');
+  const analizar = opts.fase === 'analizar';
+  const res = {
+    fase: analizar ? 'analizar' : 'confirmar',
+    lote, lote_id: null, total: lineas.length,
+    nuevas: 0, duplicadas: [], invalidas: [], avisos: [], ids: [], filas: [], binsNuevos: [],
+  };
+  let loteId = null;
+  if (!analizar) {
+    const info = d.prepare('INSERT INTO lotes_cc(nombre, archivo, total, estado, creado, meta) VALUES(?,?,?,?,?,?)')
+      .run(lote, opts.archivo || null, lineas.length, 'procesando', ahora(), null);
+    loteId = Number(info.lastInsertRowid);
+    res.lote_id = loteId;
   }
+
+  const ins = d.prepare(
+    'INSERT INTO cc(numero, mes, anio, cvv, bin, marca, dni, titular, banco, precio, precio_num, ' +
+    'saldo_disp, saldo_total, saldo_disp_num, saldo_total_num, moneda, etiqueta, lote, lote_id, notas, creado, ref, ' +
+    'codigo, huella, numero_mask, luhn_ok, largo_ok, venc_mm, venc_yy, dias_para_vencer, vencida, precio_sugerido) ' +
+    'VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)'
+  );
+  const vistos = new Set();
+  if (!analizar) d.exec('BEGIN');
+  try {
+    for (const l of lineas) {
+      const numero = soloDigitos(l.numero);
+      const mask = numero ? mascaraBonita(numero) : '(vacio)';
+      const baseFila = {
+        linea: l.linea != null ? String(l.linea).slice(0, 120) : null,
+        numero_mask: mask, bin: numero ? binDe(numero) : null,
+        mes: l.mes || null, anio: l.anio || null, titular: l.titular || null,
+        dni: l.dni ? soloDigitos(l.dni) : null, banco: l.banco || null, precio: l.precio || null,
+      };
+      const invalida = (motivo) => {
+        res.invalidas.push({ numero_mask: mask, motivo });
+        res.filas.push({ ...baseFila, estado: 'invalida', motivo });
+      };
+      if (!numero) { invalida('vacio'); continue; }
+      if (!luhn(numero)) { invalida('luhn'); continue; }
+      if (numero.length < 12 || numero.length > 19) { invalida('largo ' + numero.length); continue; }
+
+      const huella = huellaDe(numero);
+      const ya = d.prepare('SELECT id, ref, estado, vendido_el FROM cc WHERE huella = ? OR numero = ? LIMIT 1').get(huella, numero);
+      if (ya) {
+        res.duplicadas.push({ numero_mask: mask, ref: ya.ref, estado: ya.estado, vendido_el: ya.vendido_el });
+        res.filas.push({ ...baseFila, estado: 'duplicada', motivo: 'ya existe (ref ' + ya.ref + ', ' + ya.estado + ')' });
+        continue;
+      }
+      if (vistos.has(huella)) {
+        res.duplicadas.push({ numero_mask: mask, ref: null, estado: 'EN EL LOTE' });
+        res.filas.push({ ...baseFila, estado: 'duplicada', motivo: 'repetida en el mismo lote' });
+        continue;
+      }
+      vistos.add(huella);
+
+      const bin = binDe(numero);
+      const prev = d.prepare('SELECT MAX(ref) m FROM cc WHERE bin = ?').get(bin);
+      const ref = (prev && prev.m ? prev.m : 0) + 1;
+      const venc = normalizarVenc(l.mes, l.anio);
+      const dias = diasParaVencer(venc.mm, venc.yy);
+      const precioNum = l.precio != null ? saldoANumero(l.precio) : null;
+      const sugerido = d.prepare('SELECT precio FROM precios WHERE bin = ?').get(bin);
+      const infoBin = d.prepare('SELECT marca, banco, pais, pais2, tipo, nivel FROM bininfo WHERE bin = ?').get(bin);
+      if (!infoBin) res.binsNuevos.push(bin);
+
+      if (analizar) {
+        res.filas.push({ ...baseFila, bin, estado: 'ok', motivo: null });
+        res.nuevas += 1;
+        continue;
+      }
+
+      let codigo = codigoCorto();
+      for (let intento = 0; intento < 5 && d.prepare('SELECT 1 FROM cc WHERE codigo = ?').get(codigo); intento++) codigo = codigoCorto();
+
+      const info = ins.run(
+        numero, l.mes || venc.mm, l.anio || venc.yy, l.cvv || null, bin,
+        (infoBin && infoBin.marca) || marcaDe(numero),
+        baseFila.dni, l.titular || null, l.banco || (infoBin && infoBin.banco) || null,
+        l.precio != null ? String(l.precio) : null, precioNum == null ? null : Math.round(precioNum),
+        l.saldo_disp || null, l.saldo_total || null,
+        saldoANumero(l.saldo_disp), saldoANumero(l.saldo_total),
+        opts.moneda || 'CLP', opts.etiqueta || ETIQUETA_DEFECTO, lote, loteId, l.notas || null, ahora(), ref,
+        codigo, huella, mask, 1, 1, venc.mm, venc.yy, dias, dias != null && dias < 0 ? 1 : 0,
+        sugerido && sugerido.precio != null ? Number(sugerido.precio) : null
+      );
+      const id = Number(info.lastInsertRowid);
+      mov(id, 'CARGA', usuario, chat_id, 'lote=' + lote + ' bin=' + bin + ' ref=' + ref + ' codigo=' + codigo);
+      res.nuevas += 1;
+      res.ids.push(id);
+      res.filas.push({ ...baseFila, bin, estado: 'ok', motivo: null, codigo, venc: venc.mm ? venc.mm + '/' + venc.yy : null });
+    }
+    if (!analizar) {
+      const est = res.invalidas.length || res.duplicadas.length ? (res.nuevas ? 'parcial' : 'sin_nuevas') : 'confirmado';
+      d.prepare('UPDATE lotes_cc SET ok=?, duplicadas=?, invalidas=?, estado=? WHERE id=?')
+        .run(res.nuevas, res.duplicadas.length, res.invalidas.length, est, loteId);
+      d.exec('COMMIT');
+    }
+  } catch (e) {
+    if (!analizar) { try { d.exec('ROLLBACK'); } catch (_) {} try { d.prepare("UPDATE lotes_cc SET estado='error', meta=? WHERE id=?").run(String(e?.message || e), loteId); } catch (_) {} }
+    throw e;
+  }
+  res.duplicadas_count = res.duplicadas.length;
+  res.invalidas_count = res.invalidas.length;
+  res.binsNuevos = [...new Set(res.binsNuevos)];
   return res;
 }
 
@@ -242,7 +506,8 @@ export function vender(opts = {}) {
   const libres = ccs.filter((c) => c.estado === 'DISPONIBLE' || c.estado === 'RESERVADA');
   if (!libres.length) return { codigo: null, ccs: [] };
   const codigo = opts.codigo || proximoCodigo();
-  const upd = d.prepare("UPDATE cc SET estado = 'VENDIDA', vendido_a = ?, vendido_el = ?, codigo_venta = ? WHERE id = ? AND estado IN ('DISPONIBLE','RESERVADA')");
+  /* No vender una tarjeta reservada por el catalogo web (reservado_hasta). */
+  const upd = d.prepare("UPDATE cc SET estado = 'VENDIDA', vendido_a = ?, vendido_el = ?, codigo_venta = ? WHERE id = ? AND (estado = 'DISPONIBLE' OR (estado = 'RESERVADA' AND reservado_hasta IS NULL))");
   const hechas = [];
   for (const c of libres) {
     const r = upd.run(opts.comprador || null, ahora(), codigo, c.id);
@@ -383,20 +648,20 @@ export function textoEntrega(ccs, opts = {}) {
   }
   const desde = Number(opts.desde || 1);
   const tit = Array.isArray(opts.titulares) ? opts.titulares : [];
-  return ccs.map((c, i) => armarBloque(tit[i] || { dni: c.dni, titular: c.titular, mail: c.mail, telefono: c.telefono, direccion: c.direccion, ciudad: c.ciudad, provincia: c.provincia }, { numero: c.numero, mes: c.mes, anio: c.anio, cvv: c.cvv }, desde + i)).join(SEPARADOR);
+  return ccs.map((c, i) => armarBloque(tit[i] || { ...persona.real(c.dni), dni: c.dni, titular: c.titular, mail: c.mail, telefono: c.telefono, direccion: c.direccion, ciudad: c.ciudad, provincia: c.provincia }, { numero: c.numero, mes: c.mes, anio: c.anio, cvv: c.cvv }, desde + i)).join(SEPARADOR);
 }
 
 export function entrega(opts = {}) {
   const r = vender(opts);
   if (!r.codigo) return { codigo: null, ccs: [], texto: '' };
-  const titulares = opts.titulares || (opts.conTitulares === false ? [] : titularesPara(r.ccs.length, opts.saltar));
+  asignarTitulares(r.ccs); const titulares = opts.titulares || (opts.conTitulares === false ? [] : []);
   const texto = textoEntrega(r.ccs, { formato: opts.formato, desde: opts.desde, titulares });
   mov(r.ccs[0].id, 'ENTREGA', opts.usuario, opts.chat_id, 'codigo=' + r.codigo + ' n=' + r.ccs.length);
   return { codigo: r.codigo, ccs: r.ccs, texto };
 }
 
 export function reentrega(codigo, opts = {}) {
-  const ccs = porCodigo(codigo);
+  const ccs = porCodigo(codigo); asignarTitulares(ccs);
   if (!ccs.length) return null;
   const texto = textoEntrega(ccs, { formato: opts.formato, desde: opts.desde, titulares: opts.titulares });
   mov(ccs[0].id, 'REENTREGA', opts.usuario, opts.chat_id, 'codigo=' + codigo + ' n=' + ccs.length);
@@ -470,4 +735,22 @@ export function demoNumero(prefijo,largo){
   let s=p;
   while(s.length<n-1) s+=String(Math.floor(Math.random()*10));
   return numeroConLuhn(s.slice(0,n-1));
+}
+
+/** Asigna y PERSISTE un titular real del padron a cada CC sin titular. */
+export function asignarTitulares(ccs) {
+  const d = base();
+  const upd = d.prepare('UPDATE cc SET dni=?, titular=?, nro_tramite=?, fecha_nac=?, mail=?, telefono=?, direccion=?, ciudad=?, provincia=? WHERE id=?');
+  let n = 0;
+  for (const c of ccs) {
+    if (c.dni) continue;
+    const p = titularesPara(1, c.id % 5000000)[0] || titularesPara(1, 0)[0];
+    if (!p) continue;
+    const t = normalizarTitular({ ...persona.real(p.dni), dni: p.dni, apellido: p.apellido, nombre: p.nombre });
+    upd.run(t.dni, t.titular, t.nroTramite, t.fechaNac, t.mail, t.telefono, t.direccion, t.ciudad, t.provincia, c.id);
+    c.dni = t.dni; c.titular = t.titular; c.nro_tramite = t.nroTramite; c.fecha_nac = t.fechaNac;
+    c.mail = t.mail; c.telefono = t.telefono; c.direccion = t.direccion; c.ciudad = t.ciudad; c.provincia = t.provincia;
+    n += 1;
+  }
+  return n;
 }

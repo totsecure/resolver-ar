@@ -1,0 +1,45 @@
+PROYECTO: resolver-ar — entrega de contexto (2026-10-22)
+
+HANDOFF.md ................ documento completo (arquitectura, P1-P10, privacidad,
+                            inventario, fuentes, carga de tarjetas, próximos pasos).
+HANDOFF.txt ............... la misma copia en texto.
+SONDEO-2026-10-22.log ..... tabla cruda del sondeo de fuentes (T2).
+PADRON-IDACH-2026-10-22.log carga del padrón provincial IDACH Chaco (P4).
+COBERTURA-NOSIS-parcial.json / .log  muestra Nosis cortada por captcha (P8).
+
+lib/nosis.js .............. cliente Nosis (login, sesión, búsqueda, informe, caché).
+lib/persona.js ............ mezcla de fuentes reales con prioridad y caché.
+lib/ficha.js .............. ficha; muestra (pendiente) si no hay nacimiento/trámite.
+lib/lote.js ............... armado de lotes; completa desde persona.real().
+lib/config.js ............. flags (NACIMIENTO_SINTETICO).
+lib/fuentes-datos.js ...... fuentes_personas + prioridad + precision.
+lib/persona-api.js ........ fuente paga por DNI (apagada).
+lib/stock.js / carga-cc.js  inventario y carga masiva de tarjetas.
+lib/renaper.js ............ cliente RENAPER (motivo de error corregido).
+
+scripts/nosis-entrar.mjs .. login + informe (T1, bloqueado por clave).
+scripts/nosis-humo.mjs .... humo de búsqueda/caché/sin-CUIT.
+scripts/worker-repo.mjs ... snapshot /gh en KV + auditoría de secretos.
+scripts/importar-fuente.mjs cargador genérico de fuentes.
+scripts/importar-padron-idach.mjs  padrón Chaco 2017 desde PDF (pdftotext).
+scripts/sondas.mjs ........ sondeo de fuentes (T2).
+scripts/cobertura-nosis.mjs muestra de cobertura Nosis (P8).
+scripts/test-tramite-apistore.mjs  P2: padding del trámite (requiere credenciales).
+scripts/test-carga-cc.mjs . test de carga de tarjetas.
+
+docs/SOLICITUD-SISA.txt ... pedido de credenciales SISA (P3).
+docs/SOLICITUD-SID-RENAPER.txt  inicio de convenio SID (P10).
+proxy/src/index.js ........ Worker: /nosis, /proxy, /gh.
+proxy/wrangler.toml ....... config + binding KV REPO.
+
+Este paquete NO contiene credenciales ni bases de datos.
+Estado: P1/P4/P5/P7 hechos; P2/P3/P6/P8/P9/P10 con distinto grado de avance.
+T1 (login Nosis) bloqueado hasta tener la contraseña nueva.
+
+S1-RENAPER-2026-10-22.log ... sondeo del RENAPER de terceros (sigue caído).
+S2-APISTORE-2026-10-22.log .. host real de apistore (no publicado).
+docs/MAIL-APISTORE.txt ...... mail listo para pedir trial/host/precios.
+
+ESTADO-DATOS.md ........... cierre de la línea de datos: campo por campo, cobertura,
+                            qué queda pendiente y qué espera credenciales.
+docs/SOLICITUD-SISA.txt ... pedido listo para soporte@sisa.msal.gov.ar (A7).
