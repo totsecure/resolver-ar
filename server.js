@@ -884,6 +884,7 @@ async function armarScoring(dni, completo) {
   let cuilFuente = null;
   let bcraProbado = null;
   const cuitsProbados = [];
+  let reales = new Set();
   if (/^\d{7,8}$/.test(String(dni))) {
     const cands = [];
     /* PRIMERO el padron AFIP: es local (0-1ms), es dato oficial, y no depende
@@ -894,10 +895,25 @@ async function armarScoring(dni, completo) {
     const cuilPadron = renaper.cuilDelPadron(dni);
     const genPadron = renaper.generoPorCuit(dni);
     if (cuilPadron) { cands.push(cuilPadron); cuit = cuilPadron; cuilFuente = 'PADRON AFIP'; }
-    /* Con el sexo del padron, el prefijo correcto es uno (20 M / 27 F). Los
-     * demas quedan como respaldo por si el padron se equivoca. */
-    if (genPadron === 'F' && !cands.includes('27')) cands.push('27');
-    if (genPadron === 'M' && !cands.includes('20')) cands.push('20');
+    /* El CUIL que ya trajo ARGOS (padron de la base local, campo cuit) es DATO
+     * y no cuesta ninguna llamada: los datos ya estan pedidos arriba. */
+    const cuilArgos = String((a && a.cuit) || '').replace(/\D/g, '');
+    if (cuilArgos.length === 11 && !cands.includes(cuilArgos)) {
+      cands.push(cuilArgos);
+      if (!cuit) { cuit = cuilArgos; cuilFuente = 'padron de la base local (ARGOS)'; }
+    }
+    /* RENAPER dedicado: es la fuente de verdad del CUIL y cuesta una llamada.
+     * Va ANTES de derivar prefijos: con el CUIL exacto el BCRA se consulta una
+     * sola vez y sobre el numero correcto, en vez de 5 inventados. */
+    if (!cands.length) {
+      try {
+        const cRen = await argos.cuilDeRenaper(dni);
+        if (cRen && String(cRen).replace(/\D/g, '').length === 11) {
+          const cr = String(cRen).replace(/\D/g, '');
+          if (!cands.includes(cr)) { cands.push(cr); cuit = cr; cuilFuente = 'RENAPER'; }
+        }
+      } catch (_) {}
+    }
     /* NOSIS devuelve el CUIL real (dato observado, no conjetura), pero esta
      * LENTO: consultar() reintenta 2 veces y con timeoutMs 8000 son 16-20s
      * SOLO en este paso, medido. Por eso ahora se lo consulta con un tope
@@ -918,6 +934,10 @@ async function armarScoring(dni, completo) {
      * femenino); 23/24 son extranjeros naturalizados; 33/34 son documentos
      * viejos. El orden importa SOLO para desempatar cuando el BCRA da 404 en
      * todos: ahi el primero de la lista es el que se muestra. */
+    /* Todo lo que vino de arriba hasta aca es DATO; lo que sigue es derivado
+     * por digito verificador. Se guarda para no confundir un acierto del BCRA
+     * en un CUIL inventado con una confirmacion. */
+    reales = new Set(cands);
     for (const p of ['20', '27', '23', '24', '33']) {
       const d8 = String(dni).padStart(8, '0');
       const v = dvCuil(p + d8);
@@ -1074,9 +1094,13 @@ async function armarScoring(dni, completo) {
    * derivado del DNI por DV, un 404 del BCRA NO prueba nada: puede ser que el
    * CUIL no exista. El titular pidio cero adivinanza. */
   const nombreBcra = b && b.denominacion ? normN(b.denominacion) : '';
-  const cuilSeguro = !!(cuilFuente
-    || informeCuilProbado(infT, cuitsProbados)
-    || (nombreBcra && a && a.nombreCompleto && nombreBcra === normN(a.nombreCompleto)));
+  /* Si el CUIL usado salio de la derivacion por DV, un acierto del BCRA no
+   * alcanza: tiene que ademas coincidir el nombre, si no puede ser otra
+   * persona. */
+  const cuitDerivado = !reales.has(cuit || '');
+  const nombreCoincide = !!(nombreBcra && a && a.nombreCompleto && nombreBcra === normN(a.nombreCompleto));
+  const cuilSeguro = !!(informeCuilProbado(infT, cuitsProbados) || nombreCoincide
+    || (cuilFuente && !cuitDerivado));
 
   const ver = (b && b.estado === 'DISPONIBLE') ? (cuilSeguro ? veredicto(b.situacion)
       /* El BCRA contesto por un CUIL derivado y el nombre no coincide con
