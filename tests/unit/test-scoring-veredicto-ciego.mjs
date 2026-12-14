@@ -15,13 +15,12 @@ import fs from 'node:fs';
 
 const srv = fs.readFileSync(new URL('../../server.js', import.meta.url), 'utf8');
 
-test('CUIL a ciegas + BCRA 404 -> veredicto amarillo con aviso', () => {
-  assert.match(srv, /SIN DEUDA CONOCIDA \(CUIL sin confirmar/, 'falta el veredicto amarillo del caso ciego');
-  assert.match(srv, /probado a ciegas/, 'falta el aviso de ciego');
+test('CUIL a ciegas + BCRA 404 -> gris SIN CHEQUEAR, sin afirmar nada', () => {
+  assert.match(srv, /SIN CHEQUEAR \(CUIL sin confirmar/, 'falta el gris del caso ciego');
 });
 
 test('el verde pleno se decide por CUIL confirmado (no siempre verde)', () => {
-  assert.match(srv, /cuilFuente \|\| informeCuilProbado\(/, 'el verde no depende de la confirmacion del CUIL');
+  assert.match(srv, /const cuilSeguro = /, 'falta la nocion de CUIL seguro');
 });
 
 test('el CUIL del informe NOSIS cuenta como confirmacion si esta entre los probados', () => {

@@ -1067,7 +1067,21 @@ async function armarScoring(dni, completo) {
    * responder (no figura, 503 de mantenimiento, timeout): el informe trae la
    * situacion BCRA real, asi que es mejor que un gris ciego. */
   const infT = (!b || b.estado !== 'DISPONIBLE') ? informe.informeDeDni(dni) : null;
-  const ver = (b && b.estado === 'DISPONIBLE') ? veredicto(b.situacion)
+  /* ¿El CUIL con el que se consulto es DATO o es ADIVINADO? Solo vale como
+   * dato si lo confirmo una fuente: padron AFIP, RENAPER, el propio BCRA (que
+   * devuelve la denominacion: si coincide con ARGOS, el CUIL era el bueno) o
+   * el CUIL del informe NOSIS cuando esta entre los probados. Con un CUIL
+   * derivado del DNI por DV, un 404 del BCRA NO prueba nada: puede ser que el
+   * CUIL no exista. El titular pidio cero adivinanza. */
+  const nombreBcra = b && b.denominacion ? normN(b.denominacion) : '';
+  const cuilSeguro = !!(cuilFuente
+    || informeCuilProbado(infT, cuitsProbados)
+    || (nombreBcra && a && a.nombreCompleto && nombreBcra === normN(a.nombreCompleto)));
+
+  const ver = (b && b.estado === 'DISPONIBLE') ? (cuilSeguro ? veredicto(b.situacion)
+      /* El BCRA contesto por un CUIL derivado y el nombre no coincide con
+       * ARGOS: el dato puede ser de otra persona. Amarillo, no verde. */
+      : '\u{1F7E8} OJO (el BCRA respondio por un CUIL derivado, nombre no coincide)')
     /* El BCRA respondio 404 "No se encontro datos": la persona no tiene
      * historial de deudas. Eso ES un dato del BCRA, no una ausencia, asi que
      * se le da veredicto verde explicito en vez de un gris mudo. Va ANTES del
@@ -1077,9 +1091,9 @@ async function armarScoring(dni, completo) {
      * a ciegas y los 5 prefijos dieron 404, el BCRA no encontro deuda... en un
      * CUIL que puede no ser el de la persona: eso es un verde con asterisco, no
      * un verde firme. Se los distingue para que el scoring no mienta. */
-    : (b && b.estado === 'SIN_DATOS') ? ((cuilFuente || informeCuilProbado(infT, cuitsProbados))
+    : (b && b.estado === 'SIN_DATOS') ? (cuilSeguro
         ? '\u{1F7E9} EN REGLA (sin historial en el BCRA)'
-        : '\u{1F7E8} SIN DEUDA CONOCIDA (CUIL sin confirmar, probado a ciegas)')
+        : '\u{2B1C} SIN CHEQUEAR (CUIL sin confirmar: el BCRA no lo reconocio en ninguna variante derivada del DNI, no se puede afirmar que no deba)')
     : (infT && esperadoDeNosis(infT.situacionBcra) != null) ? veredicto(esperadoDeNosis(infT.situacionBcra))
     /* Sin el `!a.nombreCompleto` de guarda: si el BCRA contesta, contesta con
      * o sin ARGOS, y su denominacion alcanza para saber de quien es el DNI. */
@@ -1142,7 +1156,7 @@ async function armarScoring(dni, completo) {
         }
       }
     } else if (b.estado === 'SIN_DATOS') {
-      L.push(F('SITUACION', '\u{1F7E9} SIN HISTORIAL - la persona no figura en la Central de Deudores del BCRA (se probaron ' + cuitsProbados.length + ' variantes de CUIL). Nunca tomo deuda bancaria, o no la tomo desde hace mucho.'
+      L.push(F('SITUACION', (cuilSeguro ? '\u{1F7E9} SIN HISTORIAL' : '\u{2B1C} SIN DATOS CONFIRMADOS') + ' - la persona no figura en la Central de Deudores del BCRA (se probaron ' + cuitsProbados.length + ' variantes de CUIL). Nunca tomo deuda bancaria, o no la tomo desde hace mucho.'
         + (cuilFuente ? '' : '  OJO: no pudimos confirmar su CUIL con ninguna fuente, se probaron variantes derivadas del DNI.')));
       /* El texto depende de si el proveedor YA dijo que no tiene informe. */
       L.push(F('NOSIS', textoNosis(dni)));
