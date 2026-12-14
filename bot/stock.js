@@ -445,7 +445,8 @@ async function cmdAr(chat, args) {
   if (!j || !j.fuente || j.fuente === 'AUSENTE') { await enviar(chat, 'Sin datos: ' + esc(j && j.motivo || 'desconocido')); return; }
   const L = ['INFORME - ' + (j.nombreCompleto || dni)];
   L.push('DNI ' + dni);
-  for (const k of [['NRO TRAMITE',j.nroTramite],['FECHA NAC',j.fechaNac],['EDAD',j.edad],['CUIL',j.cuit],['SEXO',j.sexo],['MAIL',j.mail],['TELEFONO',j.telefono],['DIRECCION',j.direccion],['CIUDAD',j.ciudad],['PROVINCIA',j.provincia],['CP',j.cpostal],['BARRIO',j.barrio],['EMISION',j.emision],['VENCIM.',j.vencimiento],['EJEMPLAR',j.ejemplar],['ID CIUD.',j.idCiudadano],['SIGNO',j.signo]]) {
+  const sexoTxt = j.sexo ? j.sexo + (j.sexoFuente ? ' (' + j.sexoFuente + ')' : '') : null;
+  for (const k of [['NRO TRAMITE',j.nroTramite],['FECHA NAC',j.fechaNac],['EDAD',j.edad],['CUIL',j.cuit],['SEXO',sexoTxt],['MAIL',j.mail],['TELEFONO',j.telefono],['DIRECCION',j.direccion],['CIUDAD',j.ciudad],['PROVINCIA',j.provincia],['CP',j.cpostal],['BARRIO',j.barrio],['EMISION',j.emision],['VENCIM.',j.vencimiento],['EJEMPLAR',j.ejemplar],['ID CIUD.',j.idCiudadano],['SIGNO',j.signo]]) {
     if (k[1]) L.push(k[0] + ' ' + k[1]);
   }
   L.push('FALLECIDO ' + (j.fallecido ? 'SI' : 'NO') + (j.infoFallecimiento ? ' - ' + j.infoFallecimiento : ''));
@@ -509,7 +510,7 @@ async function cmdRandomArgos(chat, args) {
     if (j.nombreCompleto) L.push(j.nombreCompleto);
     L.push("DNI " + (j.dni || dni));
     if (j.cuit) {const c = String(j.cuit); L.push("CUIL " + c.slice(0, 2) + "-" + c.slice(2, 10) + "-" + c.slice(-1));}
-    if (j.sexo) L.push("SEXO " + j.sexo);
+    if (j.sexo) L.push("SEXO " + j.sexo + (j.sexoFuente ? " (" + j.sexoFuente + ")" : ""));
     if (j.fechaNac) L.push("NAC " + j.fechaNac);
     if (j.direccion) L.push("DIRECCION " + j.direccion);
     if (j.ciudad) L.push("CIUDAD " + j.ciudad);

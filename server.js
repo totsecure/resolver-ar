@@ -365,7 +365,7 @@ function fichaTexto(r) {
   L.push('NRO TRAMITE ' + (r.nroTramite || '-'));
   L.push('FECHA NAC ' + (r.fechaNac || '-') + (r.edad ? ' (' + r.edad + ' anios)' : ''));
   L.push('CUIL ' + (r.cuit || '-'));
-  L.push('SEXO ' + (r.sexo || '-'));
+  L.push('SEXO ' + (r.sexo || '-') + (r.sexoFuente ? ' (' + r.sexoFuente + ')' : ''));
   L.push('MAIL ' + (r.mail || '-'));
   L.push('TELEFONO ' + (r.telefono || '-'));
   L.push('DIRECCION ' + (r.direccion || '-'));
