@@ -737,6 +737,19 @@ const NOSIS_TOPE_MS = Number(process.env.SCORING_NOSIS_TOPE_MS || 4000);
 const semaforoTxt = (v) => { const n = esperadoDeNosis(v); return n == null ? '\u{2B1C}' : semaforo(n); };
 const SI_NO = (v) => (String(v || '').trim().toUpperCase() === 'S' ? 'SI' : String(v || '').trim().toUpperCase() === 'N' ? 'NO' : (v || 'NO INFORMADO'));
 const normN = (x) => String(x || '').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Z ]/g, ' ').replace(/\s+/g, ' ').trim();
+/* El informe NOSIS trae el CUIL real de la persona. Si ese CUIL esta entre los
+ * que probamos contra el BCRA, el 404 del BCRA NO fue a ciegas: fue sobre el
+ * CUIL correcto y el verde "sin historial" si esta respaldado. */
+/* Texto del bloque NOSIS: si el proveedor ya dijo que no tiene informe, se
+ * dice como dato; si no, es una demora real. */
+const textoNosis = (dni) => (informe.sinInforme(dni)
+  ? 'sin informe para este DNI (el proveedor no tiene datos)'
+  : ESPERA_NOSIS);
+
+const informeCuilProbado = (inf, probados) => {
+  const c = String((inf && inf.cuil) || '').replace(/\D/g, '');
+  return c.length === 11 && (probados || []).includes(c);
+};
 
 /* Ficha de un vehiculo por dominio, en texto plano para el bot.
  * El corte registral de DNRPA que sirve ARGOS llega hasta 2024-2025: si no hay
@@ -1064,8 +1077,9 @@ async function armarScoring(dni, completo) {
      * a ciegas y los 5 prefijos dieron 404, el BCRA no encontro deuda... en un
      * CUIL que puede no ser el de la persona: eso es un verde con asterisco, no
      * un verde firme. Se los distingue para que el scoring no mienta. */
-    : (b && b.estado === 'SIN_DATOS') ? '\u{1F7E9} EN REGLA (sin historial en el BCRA)'
-      + (cuilFuente ? '' : '  OJO: CUIL sin confirmar, probado a ciegas')
+    : (b && b.estado === 'SIN_DATOS') ? ((cuilFuente || informeCuilProbado(infT, cuitsProbados))
+        ? '\u{1F7E9} EN REGLA (sin historial en el BCRA)'
+        : '\u{1F7E8} SIN DEUDA CONOCIDA (CUIL sin confirmar, probado a ciegas)')
     : (infT && esperadoDeNosis(infT.situacionBcra) != null) ? veredicto(esperadoDeNosis(infT.situacionBcra))
     /* Sin el `!a.nombreCompleto` de guarda: si el BCRA contesta, contesta con
      * o sin ARGOS, y su denominacion alcanza para saber de quien es el DNI. */
@@ -1130,14 +1144,11 @@ async function armarScoring(dni, completo) {
     } else if (b.estado === 'SIN_DATOS') {
       L.push(F('SITUACION', '\u{1F7E9} SIN HISTORIAL - la persona no figura en la Central de Deudores del BCRA (se probaron ' + cuitsProbados.length + ' variantes de CUIL). Nunca tomo deuda bancaria, o no la tomo desde hace mucho.'
         + (cuilFuente ? '' : '  OJO: no pudimos confirmar su CUIL con ninguna fuente, se probaron variantes derivadas del DNI.')));
-      /* NOSIS 404 = el proveedor no tiene informe para este DNI (medido: ARGOS
-       * responde {"error":"Nosis no devolvio informacion"} y no es falla
-       * nuestra). Mostrar el gris de "volve a consultar" aca es una mentira:
-       * reintentar va a dar lo mismo. Se aclara como dato, no como demora. */
-      L.push(F('NOSIS', 'sin informe para este DNI (el proveedor no tiene datos)'));
+      /* El texto depende de si el proveedor YA dijo que no tiene informe. */
+      L.push(F('NOSIS', textoNosis(dni)));
     } else {
       L.push(F('SITUACION', '\u{2B1C} NO DISPONIBLE (' + b.detalle + ')'));
-      L.push(F('NOSIS', ESPERA_NOSIS));
+      L.push(F('NOSIS', textoNosis(dni)));
     }
   }
 
