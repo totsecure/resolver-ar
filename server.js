@@ -1141,14 +1141,10 @@ async function armarScoring(dni, completo) {
     }
   }
 
-  /* Cartera NUESTRA: si el DNI consultado esta en nuestras listas (Credicuotas
-   * mora, multas rentas Cordoba) se anota al pie. Datos 100% locales de
-   * nuestros archivos; si no esta, el bloque no aparece. */
-  const cart = lineasCartera(dni);
-  if (cart.length) {
-    L.push('', '=== CARTERA NUESTRA ===');
-    for (const c of cart) L.push(c);
-  }
+  /* Cartera NUESTRA: SOLO interna. El titular pidio que el bot de Telegram sea
+   * "solo un bot de informes": el cruce con mora/credicuotas NO sale en
+   * /scoring ni /completo; queda consultable por la ruta HTTP /cartera/:dni
+   * (Bearer token) para scripts y herramientas nuestras. */
 
   return L.join('\n');
 }

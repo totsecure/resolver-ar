@@ -41,11 +41,11 @@ test('cartera: archivo ausente no rompe (modulo se carga igual)', () => {
 });
 
 /* ---- 2) server ---- */
-test('server: /scoring anota cartera nuestra y hay ruta /cartera', () => {
+test('server: cartera SOLO interna (ruta HTTP, no en scoring/completo de Telegram)', () => {
   const s = srv();
-  assert.match(s, /CARTERA NUESTRA/, 'falta el bloque en server.js');
+  assert.match(s, /\/cartera\/:dni/, 'falta la ruta /cartera/:dni (uso interno)');
   assert.match(s, /lineasCartera/, 'server no usa el modulo cartera');
-  assert.match(s, /\/cartera\/:dni/, 'falta la ruta /cartera/:dni');
+  assert.ok(!/CARTERA NUESTRA/.test(s), 'el bloque de cartera sigue saliendo por Telegram');
 });
 
 /* ---- 3) bot ---- */

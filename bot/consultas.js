@@ -44,7 +44,6 @@ const AYUDA = [
   '/domicilios &lt;dni&gt; - todos los domicilios conocidos',
   '/familia &lt;dni&gt; - grupo familiar',
   '/fallecido &lt;dni&gt; - si figura fallecido',
-  '/cartera &lt;dni&gt; - si esta en nuestras carteras (Credicuotas mora, multas Cordoba)',
   '',
   '<b>VEHICULOS</b> (fuente: DNRPA via ARGOS)',
   '/vehiculo &lt;patente&gt; - ficha del auto por dominio. Ej: <code>AB123CD</code>',
