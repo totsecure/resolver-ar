@@ -974,8 +974,7 @@ async function armarScoring(dni, completo) {
     /* ARGOS mudo: si el BCRA nos dio la denominacion, la mostramos. Es un dato
      * OFICIAL del BCRA para ese CUIL, no una conjetura, asi que se puede
      * afirmar. Sin esto el usuario veia "ARGOS SIN DATOS" con el BCRA
-     * contestando perfectamente. */
-    L.push('DNI ' + dni + (b && b.denominacion ? '  ' + b.denominacion + ' (BCRA)' : ' - ARGOS SIN DATOS (dni inexistente o falla temporal)'));
+     * contestando perfectamente. */    L.push('DNI ' + dni + (b && b.denominacion ? '  ' + b.denominacion + ' (BCRA)' : ' - ARGOS SIN DATOS (dni inexistente o falla temporal)'));
   } else if (completo) {
     L.push('=== IDENTIDAD (ARGOS) ===');
     L.push(F('NOMBRE', a.nombreCompleto));
@@ -1076,7 +1075,11 @@ async function armarScoring(dni, completo) {
   if (!a || !a.nombreCompleto) {
     L.push(F('BCRA', b && b.estado === 'DISPONIBLE' ? ('titular ' + (b.denominacion || '?') + ' - sin nombre en ARGOS')
       : b && b.estado === 'SIN_DATOS' ? 'consultado en los ' + cuitsProbados.length + ' CUIL posibles: no figura (sin historial)'
-      : b ? b.detalle || b.estado : 'no consultado'));
+      : b ? b.detalle || b.estado
+      /* BCRA cayo (timeout/error en los N CUIL): "no consultado" era mentira
+       * (se consulto) y sin pista de reintento parecia roto nuestro. Caso real
+       * 2026-12-13 23:08: ARGOS y BCRA caidos a la vez -> stub de 2 lineas. */
+      : 'no respondio (probamos ' + cuitsProbados.length + ' CUIL). Reintentá en un par de minutos: /scoring ' + dni));
   } else if (!cuit) {
     /* Ni ARGOS ni ninguna de las variantes de CUIL que probamos existen en el
      * BCRA. No es que "no se consulto": se probaron y no figura. */
