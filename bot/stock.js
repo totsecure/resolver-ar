@@ -566,7 +566,7 @@ async function cmdInfo(chat, args) {
 /* Identidad ARGOS + scoring BCRA (con el CUIL real) + impositivo del padron si esta. */
 async function cmdScoring(chat, args) {
   const dni = String(args[0] || '').replace(/\D/g, '');
-  if (dni.length < 7) { await enviar(chat, 'Uso: /scoring 30756789'); return; }
+  if (dni.length < 7 || (dni.length > 8 && dni.length !== 11)) { await enviar(chat, 'Uso: /scoring 30756789 (DNI) o /scoring 20307567893 (CUIL)'); return; }
   /* Aviso de progreso ANTES de arrancar cuando el informe no esta cacheado:
    * el scoring ahora espera el NOSIS completo (hasta 4 min la primera vez) y
    * el silencio en ese lapso parece cuelgo. Con cache no molesta. */
@@ -583,7 +583,7 @@ async function cmdScoring(chat, args) {
 /* Identidad completa + familia + scoring + fiscal. */
 async function cmdCompleto(chat, args) {
   const dni = String(args[0] || '').replace(/\D/g, '');
-  if (dni.length < 7) { await enviar(chat, 'Uso: /completo 30756789'); return; }
+  if (dni.length < 7 || (dni.length > 8 && dni.length !== 11)) { await enviar(chat, 'Uso: /completo 30756789 (DNI) o /completo 20307567893 (CUIL)'); return; }
   /* Mismo aviso de progreso que /scoring: puede esperar NOSIS entero. */
   try {
     const pin = await pedir('/informe-pdf/' + dni);

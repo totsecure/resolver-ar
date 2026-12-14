@@ -175,7 +175,7 @@ export async function atender(msg) {
    * "/scoring 30123456" cuando el 95% de las consultas es eso hacia perder
    * tiempo y generar typos (y un comando mal escrito contestaba "desconocido"
    * en vez del dato). El numero es inequivoco: ningun comando es de 7-8 digitos. */
-  const pelado = texto.match(/^(\d{7,8})$/);
+  const pelado = texto.match(/^(\d{7,8}|\d{11})$/);
   /* Texto libre: puede ser "PAPA CLAUDIO" o un celular. Antes se ignoraba en
    * silencio y el usuario no sabia si el bot estaba vivo. Ahora se rutea a
    * /buscar; si no hay resultados, /buscar explica que NOSIS busca por DNI y

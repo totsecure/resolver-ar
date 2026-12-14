@@ -851,7 +851,22 @@ async function armarVehiculo(dom, forzar) {
   return L.join('\n') + '\n';
 }
 
-async function armarScoring(dni, completo) {
+/* Acepta DNI (7-8) o CUIL (11). El CUIL se valida por digito verificador y se
+ * devuelve con el DNI ya extraido: quien ya tiene el CUIL no depende de
+ * padron/RENAPER/NOSIS y el BCRA se consulta derecho sobre el numero correcto. */
+function normalizarDoc(bruto) {
+  const n = String(bruto || '').replace(/\D/g, '');
+  if (n.length === 8 || n.length === 7) return { dni: n, cuil: null };
+  if (n.length === 11) {
+    const dvOk = dvCuil(n.slice(0, 10)) === Number(n.charAt(10));
+    const dni = n.slice(2, 10);
+    if (!dvOk) return { dni, cuil: null, error: 'CUIL invalido: el digito verificador no cierra (' + n + ')' };
+    return { dni, cuil: n };
+  }
+  return { dni: '', cuil: null, error: 'DNI o CUIL invalido: ' + bruto };
+}
+
+async function armarScoring(dni, completo, cuilAportado) {
   const F = (k, v) => k.padEnd(13) + (v == null || v === '' ? 'NO INFORMADO' : v);
   /* El informe NOSIS se ENCOLA ACA, lo primero de todo, para que corra en
    * paralelo mientras resolvemos ARGOS/NOSIS/BCRA. Antes se encolaba al final:
@@ -892,9 +907,13 @@ async function armarScoring(dni, completo) {
      * que el bot atiende estan en el padron y el BCRA acepta esos CUIL. Ademas
      * el padron dice el SEXO, y con el sexo el CUIL es UNO SOLO en vez de 5
      * prefijos a ciegas: eso es lo que convierte "probable" en "confirmado". */
+    /* CUIL que aporto el usuario: es DATO, no derivacion. Va primero y no se
+     * pisa con lo que devuelvan las fuentes (si el usuario lo tiene, manda). */
+    const cuilProp = String(cuilAportado || '').replace(/\D/g, '');
+    if (cuilProp.length === 11) { cands.push(cuilProp); cuit = cuilProp; cuilFuente = 'CUIL aportado'; }
     const cuilPadron = renaper.cuilDelPadron(dni);
     const genPadron = renaper.generoPorCuit(dni);
-    if (cuilPadron) { cands.push(cuilPadron); cuit = cuilPadron; cuilFuente = 'PADRON AFIP'; }
+    if (cuilPadron) { cands.push(cuilPadron); if (!cuit) { cuit = cuilPadron; cuilFuente = 'PADRON AFIP'; } }
     /* El CUIL que ya trajo ARGOS (padron de la base local, campo cuit) es DATO
      * y no cuesta ninguna llamada: los datos ya estan pedidos arriba. */
     const cuilArgos = String((a && a.cuit) || '').replace(/\D/g, '');
@@ -1099,13 +1118,14 @@ async function armarScoring(dni, completo) {
    * persona. */
   const cuitDerivado = !reales.has(cuit || '');
   const nombreCoincide = !!(nombreBcra && a && a.nombreCompleto && nombreBcra === normN(a.nombreCompleto));
-  const cuilSeguro = !!(informeCuilProbado(infT, cuitsProbados) || nombreCoincide
+  const nombreDiscrepa = !!(nombreBcra && a && a.nombreCompleto && nombreBcra !== normN(a.nombreCompleto));
+  const cuilSeguro = !nombreDiscrepa && !!(informeCuilProbado(infT, cuitsProbados) || nombreCoincide
     || (cuilFuente && !cuitDerivado));
 
   const ver = (b && b.estado === 'DISPONIBLE') ? (cuilSeguro ? veredicto(b.situacion)
       /* El BCRA contesto por un CUIL derivado y el nombre no coincide con
        * ARGOS: el dato puede ser de otra persona. Amarillo, no verde. */
-      : '\u{1F7E8} OJO (el BCRA respondio por un CUIL derivado, nombre no coincide)')
+      : '\u{1F7E8} OJO (el BCRA respondio por un CUIL que no coincide con el nombre de ARGOS: puede ser otra persona)')
     /* El BCRA respondio 404 "No se encontro datos": la persona no tiene
      * historial de deudas. Eso ES un dato del BCRA, no una ausencia, asi que
      * se le da veredicto verde explicito en vez de un gris mudo. Va ANTES del
@@ -1226,9 +1246,12 @@ app.get('/informe-pdf/:dni', soloLectura, async (q, s) => {
 
 app.get('/scoring/:dni', soloLectura, async (q, s) => {
   try {
-    const dni = String(q.params.dni || '').replace(/\D/g, '');
-    if (dni.length < 7) return s.type('text/plain').send('DNI invalido: ' + q.params.dni + '\n');
-    s.type('text/plain').send(await armarScoring(dni, false));
+    const doc = normalizarDoc(q.params.dni);
+    if (!doc.dni) return s.type('text/plain').send(doc.error + '\n');
+    const txt = await armarScoring(doc.dni, false, doc.cuil);
+    /* El CUIL con DV roto se avisa en vez de caer en silencio al DNI: si el
+     * usuario lo copio mal, tiene que verlo. */
+    s.type('text/plain').send((doc.error ? doc.error + '\n\n' : '') + txt);
   } catch (e) {
     s.status(500).type('text/plain').send('ERROR: ' + String(e?.message || e) + '\n');
   }
@@ -1315,9 +1338,12 @@ app.get('/vehiculo-json/:dom', soloLectura, async (q, s) => {
 
 app.get('/completo/:dni', soloLectura, async (q, s) => {
   try {
-    const dni = String(q.params.dni || '').replace(/\D/g, '');
-    if (dni.length < 7) return s.type('text/plain').send('DNI invalido: ' + q.params.dni + '\n');
-    s.type('text/plain').send(await armarScoring(dni, true));
+    const doc = normalizarDoc(q.params.dni);
+    if (!doc.dni) return s.type('text/plain').send(doc.error + '\n');
+    const txt = await armarScoring(doc.dni, true, doc.cuil);
+    /* El CUIL con DV roto se avisa en vez de caer en silencio al DNI: si el
+     * usuario lo copio mal, tiene que verlo. */
+    s.type('text/plain').send((doc.error ? doc.error + '\n\n' : '') + txt);
   } catch (e) {
     s.status(500).type('text/plain').send('ERROR: ' + String(e?.message || e) + '\n');
   }
