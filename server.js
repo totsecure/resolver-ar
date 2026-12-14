@@ -1137,25 +1137,32 @@ async function armarScoring(dni, completo, cuilAportado) {
   const gPeor = [gBcra, gNosis].filter((g) => g != null).reduce((a2, g) => Math.max(a2, g), 0);
 
   const nombreDiscrepaV = !!(nombreBcra && a && a.nombreCompleto && nombreBcra !== normN(a.nombreCompleto));
+  /* ¿El BCRA HABLO? Responder 404 "no figura" tambien es hablar (grado 1, la
+   * persona no tiene historial). Si no hablo, no hay verde: es el registro
+   * oficial y sin su respuesta "EN REGLA" afirma mas de lo que sabemos. */
+  const bcraHablo = !!(b && (b.estado === 'DISPONIBLE' || b.estado === 'SIN_DATOS'));
   const ver = (b && b.estado === 'DISPONIBLE' && !cuilSeguro && nombreDiscrepaV)
     /* BCRA por CUIL que no coincide con el nombre: puede ser otra persona. */
     ? '\u{1F7E8} OJO (el BCRA respondio por un CUIL que no coincide con el nombre de ARGOS: puede ser otra persona)'
-    /* Hay grado (del BCRA, de NOSIS o de los dos): manda el peor. */
-    : (gBcra != null || gNosis != null)
-      ? (!cuilSeguro && gPeor <= 2
-        ? '\u{2B1C} SIN CHEQUEAR (CUIL sin confirmar: el BCRA no lo reconocio en ninguna variante derivada del DNI, no se puede afirmar que no deba)'
-        : veredicto(gPeor) + (b && b.estado === 'SIN_DATOS' ? ' (sin historial en el BCRA)' : ''))
+    /* Escala del titular: 4-5-6 rojo, 3 amarillo, 1-2 verde. Manda la peor. */
+    : gPeor >= 4
+      ? veredicto(gPeor) + (b && b.estado === 'SIN_DATOS' ? ' (sin historial en el BCRA)' : '')
+      : gPeor === 3
+        ? veredicto(3)
+        : gPeor === 0 || (gBcra == null && gNosis == null)
+          ? (cuit ? '\u{2B1C} SIN CHEQUEAR (BCRA no respondio)' : null)
+          : !cuilSeguro
+            ? '\u{2B1C} SIN CHEQUEAR (CUIL sin confirmar: el BCRA no lo reconocio en ninguna variante derivada del DNI, no se puede afirmar que no deba)'
+            : bcraHablo && (gBcra == null || gBcra <= 2) && (gNosis == null || gNosis <= 2)
+              ? veredicto(gPeor) + (b && b.estado === 'SIN_DATOS' ? ' (sin historial en el BCRA)' : '')
+              /* Solo NOSIS tiene grado y es verde: amarillo, el BCRA no hablo. */
+              : '\u{1F7E8} OJO (BCRA no respondio; NOSIS no registra deuda, pero falta el registro oficial)'
     /* El BCRA respondio 404 "No se encontro datos": la persona no tiene
      * historial de deudas. Eso ES un dato del BCRA, no una ausencia, asi que
      * se le da veredicto verde explicito en vez de un gris mudo. Va ANTES del
      * informe NOSIS para que el mismo caso no salga con dos textos distintos
      * segun si hay informe cacheado o no. */
-    /* El verde "sin historial" solo vale pleno si el CUIL es DATO. Si se probo
-     * a ciegas y los 5 prefijos dieron 404, el BCRA no encontro deuda... en un
-     * CUIL que puede no ser el de la persona: eso es un verde con asterisco, no
-     * un verde firme. Se los distingue para que el scoring no mienta. */
-    : cuit ? '\u{2B1C} SIN CHEQUEAR (BCRA no respondio)'
-    : null;
+    ;
 
   /* El veredicto va aparte (marcador VEREDICTO:) para que el bot lo pueda poner
    * en negrita y con barras de color FUERA del <pre>: adentro no admite HTML. */
