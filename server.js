@@ -687,10 +687,12 @@ app.get('/informe/:dni', soloLectura, async (q, s) => {
 const SIT_BCRA = { 1: '1 - normal', 2: '2 - riesgo bajo', 3: '3 - con problemas', 4: '4 - alto riesgo', 5: '5 - irrecuperable', 6: '6 - irrecup. disp. tecnica' };
 /* Semaforo crediticio: verde se opera, amarillo se duda, rojo no se usa.
    1-2 verde (paga), 3-4 amarillo (atrasos serios), 5-6 rojo (perdido). */
-const SIT_EMOJI = { 1: '\u{1F7E9}', 2: '\u{1F7E9}', 3: '\u{1F7E8}', 4: '\u{1F7E8}', 5: '\u{1F7E5}', 6: '\u{1F7E5}' };
+const SIT_EMOJI = { 1: '\u{1F7E9}', 2: '\u{1F7E9}', 3: '\u{1F7E8}', 4: '\u{1F7E5}', 5: '\u{1F7E5}', 6: '\u{1F7E5}' };
 const semaforo = (situacion) => SIT_EMOJI[String(situacion).charAt(0)] || '\u{2B1C}';
 /* Veredicto de una linea para leer de un golpe: EN REGLA se opera, OJO se duda. */
-const SIT_VEREDICTO = { 1: 'EN REGLA', 2: 'EN REGLA', 3: 'OJO', 4: 'OJO', 5: 'NO USABLE', 6: 'NO USABLE' };
+/* Directriz del titular (2026-12-14): 0-2 EN REGLA, 3 OJO, 4-5 NO USABLE, 6
+ * NO USABLE. El 4 era amarillo y ahora es rojo: situacion 4 ya es alto riesgo. */
+const SIT_VEREDICTO = { 1: 'EN REGLA', 2: 'EN REGLA', 3: 'OJO', 4: 'NO USABLE', 5: 'NO USABLE', 6: 'NO USABLE' };
 /* Codigos del padron AFIP. Son letras sueltas: sin traducir no dicen nada.
  * Los valores salen de contar la tabla real (personas, 5.6M): IVA AC=activo
  * (el normal), EX=exento, NI=no inscripto, NA=no alcanzado. Monotributo trae
@@ -1105,7 +1107,10 @@ async function armarScoring(dni, completo, cuilAportado) {
   /* El veredicto NOSIS sirve como respaldo SIEMPRE que el BCRA no haya podido
    * responder (no figura, 503 de mantenimiento, timeout): el informe trae la
    * situacion BCRA real, asi que es mejor que un gris ciego. */
-  const infT = (!b || b.estado !== 'DISPONIBLE') ? informe.informeDeDni(dni) : null;
+  /* SIEMPRE se lee el informe cacheado, tambien cuando el BCRA contesto: su
+   * situacion entra en el veredicto como una fuente mas (manda la peor).
+   * informeDeDni es sincrona (solo cache; si esta viejo refresca atras). */
+  const infT = informe.informeDeDni(dni);
   /* ¿El CUIL con el que se consulto es DATO o es ADIVINADO? Solo vale como
    * dato si lo confirmo una fuente: padron AFIP, RENAPER, el propio BCRA (que
    * devuelve la denominacion: si coincide con ARGOS, el CUIL era el bueno) o
@@ -1122,10 +1127,24 @@ async function armarScoring(dni, completo, cuilAportado) {
   const cuilSeguro = !nombreDiscrepa && !!(informeCuilProbado(infT, cuitsProbados) || nombreCoincide
     || (cuilFuente && !cuitDerivado));
 
-  const ver = (b && b.estado === 'DISPONIBLE') ? (cuilSeguro ? veredicto(b.situacion)
-      /* El BCRA contesto por un CUIL derivado y el nombre no coincide con
-       * ARGOS: el dato puede ser de otra persona. Amarillo, no verde. */
-      : '\u{1F7E8} OJO (el BCRA respondio por un CUIL que no coincide con el nombre de ARGOS: puede ser otra persona)')
+  /* Grado de cada fuente: el 404 del BCRA ("no figura") es grado 1, no una
+   * ausencia; el informe NOSIS trae su propia situacion. El veredicto toma el
+   * PEOR de los dos: alcanza que NOSIS diga 5 para que sea rojo aunque el BCRA
+   * diga 1 (caso real 20351761432). */
+  const gBcra = b && b.estado === 'DISPONIBLE' ? esperadoDeNosis(b.situacion)
+    : b && b.estado === 'SIN_DATOS' ? 1 : null;
+  const gNosis = infT ? esperadoDeNosis(infT.situacionBcra) : null;
+  const gPeor = [gBcra, gNosis].filter((g) => g != null).reduce((a2, g) => Math.max(a2, g), 0);
+
+  const nombreDiscrepaV = !!(nombreBcra && a && a.nombreCompleto && nombreBcra !== normN(a.nombreCompleto));
+  const ver = (b && b.estado === 'DISPONIBLE' && !cuilSeguro && nombreDiscrepaV)
+    /* BCRA por CUIL que no coincide con el nombre: puede ser otra persona. */
+    ? '\u{1F7E8} OJO (el BCRA respondio por un CUIL que no coincide con el nombre de ARGOS: puede ser otra persona)'
+    /* Hay grado (del BCRA, de NOSIS o de los dos): manda el peor. */
+    : (gBcra != null || gNosis != null)
+      ? (!cuilSeguro && gPeor <= 2
+        ? '\u{2B1C} SIN CHEQUEAR (CUIL sin confirmar: el BCRA no lo reconocio en ninguna variante derivada del DNI, no se puede afirmar que no deba)'
+        : veredicto(gPeor) + (b && b.estado === 'SIN_DATOS' ? ' (sin historial en el BCRA)' : ''))
     /* El BCRA respondio 404 "No se encontro datos": la persona no tiene
      * historial de deudas. Eso ES un dato del BCRA, no una ausencia, asi que
      * se le da veredicto verde explicito en vez de un gris mudo. Va ANTES del
@@ -1135,12 +1154,6 @@ async function armarScoring(dni, completo, cuilAportado) {
      * a ciegas y los 5 prefijos dieron 404, el BCRA no encontro deuda... en un
      * CUIL que puede no ser el de la persona: eso es un verde con asterisco, no
      * un verde firme. Se los distingue para que el scoring no mienta. */
-    : (b && b.estado === 'SIN_DATOS') ? (cuilSeguro
-        ? '\u{1F7E9} EN REGLA (sin historial en el BCRA)'
-        : '\u{2B1C} SIN CHEQUEAR (CUIL sin confirmar: el BCRA no lo reconocio en ninguna variante derivada del DNI, no se puede afirmar que no deba)')
-    : (infT && esperadoDeNosis(infT.situacionBcra) != null) ? veredicto(esperadoDeNosis(infT.situacionBcra))
-    /* Sin el `!a.nombreCompleto` de guarda: si el BCRA contesta, contesta con
-     * o sin ARGOS, y su denominacion alcanza para saber de quien es el DNI. */
     : cuit ? '\u{2B1C} SIN CHEQUEAR (BCRA no respondio)'
     : null;
 
@@ -1185,7 +1198,7 @@ async function armarScoring(dni, completo, cuilAportado) {
        * silencio. El veredicto sigue al BCRA, que es el registro oficial. */
       const nBcra = bcraManda ? esperadoDeNosis(b.situacion) : null;
       if (nBcra != null && nSit != null && nBcra !== nSit) {
-        L.push(F('OJO', 'NOSIS dice situacion ' + nSit + ' y el BCRA ' + nBcra + ': el veredicto sigue al BCRA (oficial). Revisa antes de operar si el monto es alto.'));
+        L.push(F('OJO', 'las fuentes discrepan: NOSIS dice situacion ' + nSit + ' y el BCRA ' + nBcra + '. El veredicto toma la PEOR (' + Math.max(nSit, nBcra) + '), asi que no lo operes sin revisar.'));
       }
       if (inf.endeudamiento) L.push(F('ENDEUDA.', inf.endeudamiento + '  (NOSIS)'));
       if (inf.laboral) L.push(F('LABORAL', inf.laboral + '  (NOSIS)'));
