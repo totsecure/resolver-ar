@@ -173,3 +173,14 @@ NOSIS_PASS en /etc/resolver.env. La busqueda NOSIS anda sin sesion; informe/PDF 
   Recien despues se borro el origen. ojo en la Mac: /usr/bin/rsync es openrsync (no acepta -A/-X): usar
   /opt/homebrew/bin/rsync.
 
+
+## Limpieza 2026-12-13
+- `.bak` fuera del árbol (10 sin trackear + 9 trackeados, historia en git). `test/argos-limites.test.mjs`
+  pasó a `tests/unit/argos-limites-guard.mjs` (import relativo, 10 asserts OK). Histórico
+  `desde-escritorio-2026-10-22/` archivado en el repo. `datos/nosis-cooldown.json` viejo borrado.
+- Diseño confirmado: NOSIS SOLO por ARGOS (`/api/v1/nosis`); `nosis.consultar()` (búsqueda, sin
+  login) es el único uso directo restante. No hay clave directa de Nosis: no hacer login con
+  `NOSIS_PASS` del .env (rechazada).
+- Servidor dev de la Mac (`:3001`, `ar.resolver.server` con KeepAlive) quedó prendido: es infra
+  supervisada por launchd del titular, no se toca.
+- Pusheado a origin/main hasta 6b80bb8.
