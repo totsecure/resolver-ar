@@ -1172,11 +1172,21 @@ async function armarScoring(dni, completo, cuilAportado) {
       inf = await Promise.race([informe.informeFresco(dni).catch(() => null), tope]);
     }
     if (inf && inf.situacionBcra) {
-      /* El informe trae la situacion igual que el BCRA ("5", "Sin deudas..."),
-       * asi que se le pone la misma descripcion que a la respuesta oficial. */
+      /* El informe trae la situacion igual que el BCRA ("5", "Sin deudas...").
+       * Cuando el BCRA TAMBIEN contesto, la linea SITUACION es la del BCRA (es
+       * el dato oficial y el que manda en el veredicto) y la de NOSIS va aparte
+       * como SIT. NOSIS: si no, un caso BCRA 1 / NOSIS 5 mostraba verde arriba
+       * y rojo abajo sin explicar nada (caso real 20351761432). */
       const nSit = esperadoDeNosis(inf.situacionBcra);
       const txtSit = nSit != null ? (SIT_BCRA[nSit] || inf.situacionBcra) : inf.situacionBcra;
-      L.push(F('SITUACION', semaforoTxt(inf.situacionBcra) + ' ' + txtSit + '  (NOSIS)'));
+      const bcraManda = b && b.estado === 'DISPONIBLE';
+      L.push(F(bcraManda ? 'SIT. NOSIS' : 'SITUACION', semaforoTxt(inf.situacionBcra) + ' ' + txtSit + '  (NOSIS)'));
+      /* Discrepancia fuerte entre las dos fuentes: se dice, no se elige en
+       * silencio. El veredicto sigue al BCRA, que es el registro oficial. */
+      const nBcra = bcraManda ? esperadoDeNosis(b.situacion) : null;
+      if (nBcra != null && nSit != null && nBcra !== nSit) {
+        L.push(F('OJO', 'NOSIS dice situacion ' + nSit + ' y el BCRA ' + nBcra + ': el veredicto sigue al BCRA (oficial). Revisa antes de operar si el monto es alto.'));
+      }
       if (inf.endeudamiento) L.push(F('ENDEUDA.', inf.endeudamiento + '  (NOSIS)'));
       if (inf.laboral) L.push(F('LABORAL', inf.laboral + '  (NOSIS)'));
       if (inf.bureau) L.push(F('BUREAU', inf.bureau + '  (NOSIS)'));
