@@ -18,6 +18,7 @@ import * as renaper from './lib/renaper.js';
 import * as padron from './lib/padron.js';
 import * as vehiculos from './lib/vehiculos.js';
 import { renderizar } from './lib/informe.js';
+import { lineasCartera } from './lib/cartera.js';
 import { consultarBcra, bcraCaido } from './lib/fuentes.js';
 import { dv as dvCuil } from './lib/validar.js';
 import { fichaDetalle } from './lib/ficha.js';
@@ -1140,8 +1141,25 @@ async function armarScoring(dni, completo) {
     }
   }
 
+  /* Cartera NUESTRA: si el DNI consultado esta en nuestras listas (Credicuotas
+   * mora, multas rentas Cordoba) se anota al pie. Datos 100% locales de
+   * nuestros archivos; si no esta, el bloque no aparece. */
+  const cart = lineasCartera(dni);
+  if (cart.length) {
+    L.push('', '=== CARTERA NUESTRA ===');
+    for (const c of cart) L.push(c);
+  }
+
   return L.join('\n');
 }
+
+/* GET /cartera/:dni -> consulta directa del cruce con nuestras carteras. */
+app.get('/cartera/:dni', soloLectura, async (q, s) => {
+  const dni = String(q.params.dni || '').replace(/\D/g, '');
+  if (dni.length < 7) return s.type('text/plain').send('DNI invalido\n');
+  const cart = lineasCartera(dni);
+  s.type('text/plain').send(cart.length ? cart.join('\n') + '\n' : 'El DNI ' + dni + ' no esta en ninguna cartera nuestra.\n');
+});
 
 /* GET /informe-pdf/:dni -> el PDF crudo del informe NOSIS, si esta cacheado.
    Devuelve JSON {estado:'listo'|'preparando', nombre} para que el bot sepa

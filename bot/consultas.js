@@ -44,6 +44,7 @@ const AYUDA = [
   '/domicilios &lt;dni&gt; - todos los domicilios conocidos',
   '/familia &lt;dni&gt; - grupo familiar',
   '/fallecido &lt;dni&gt; - si figura fallecido',
+  '/cartera &lt;dni&gt; - si esta en nuestras carteras (Credicuotas mora, multas Cordoba)',
   '',
   '<b>VEHICULOS</b> (fuente: DNRPA via ARGOS)',
   '/vehiculo &lt;patente&gt; - ficha del auto por dominio. Ej: <code>AB123CD</code>',
@@ -233,6 +234,7 @@ export async function atender(msg) {
   try {
     await manejarStock(chat, cmd, args);
     log(`ok chat=${chat} /${cmd} ${((Date.now() - t0) / 1000).toFixed(1)}s`);
+    ofrecerBotones(chat, cmd, args);
   } catch (e) {
     /* Sin esto, un fallo al responder quedaba invisible: el log mostraba el
      * comando recibido y nada mas, y parecia que el bot ignoraba al usuario. */
@@ -241,6 +243,56 @@ export async function atender(msg) {
   } finally {
     enVuelo--;
   }
+}
+
+/* Botones post-ficha: un toque y el bot manda esa parte, sin reescribir el
+ * comando con el DNI. La infra de callbacks ya existia en el bot de ventas;
+ * aca la usamos para Familia / Domicilios / PDF / Renaper de un mismo DNI. */
+const botonesFicha = (dni) => ({
+  inline_keyboard: [
+    [{ text: '\u{1F468}\u200D\u{1F469}\u200D\u{1F466} Familia', callback_data: 'mas|familia|' + dni },
+     { text: '\u{1F3E0} Domicilios', callback_data: 'mas|domicilios|' + dni }],
+    [{ text: '\u{1F4C4} PDF', callback_data: 'mas|pdf|' + dni },
+     { text: '\u{1F5F3} Renaper', callback_data: 'mas|renaper|' + dni }],
+  ],
+});
+
+const CMDS_BOTONES = new Set(['familia', 'domicilios', 'pdf', 'renaper']);
+
+export async function atenderCallback(cb) {
+  const data = String(cb.data || '');
+  const chat = cb.message?.chat?.id;
+  /* Siempre contestamos el callback: sin answer, Telegram deja el relojito
+   * girando en el boton hasta que el usuario toca de nuevo. */
+  api('answerCallbackQuery', { callback_query_id: cb.id }).catch(() => {});
+  const m = data.match(/^mas\|([a-z]+)\|(\d{7,8})$/);
+  if (!chat || !m) return;
+  const cmd = m[1];
+  if (!CMDS_BOTONES.has(cmd)) { await enviar(chat, 'Boton invalido.'); return; }
+  if (!permitido(chat) && !permitido(cb.from?.id)) { await enviar(chat, 'No autorizado.'); return; }
+  log(`chat=${chat} boton /${cmd} ${m[2]}`);
+  const t0 = Date.now();
+  enVuelo++;
+  try {
+    await manejarStock(chat, cmd, [m[2]]);
+    log(`ok chat=${chat} boton /${cmd} ${((Date.now() - t0) / 1000).toFixed(1)}s`);
+  } catch (e) {
+    log(`FALLO chat=${chat} boton /${cmd}: ${e?.message || e}`);
+    await enviar(chat, 'Error en /' + cmd + ': ' + String(e?.message || e));
+  } finally {
+    enVuelo--;
+  }
+}
+
+/* Tras /scoring, /completo o /ar con DNI: mensaje corto con los botones para
+ * pedir el resto de la ficha con un toque. Solo si args[0] es un DNI. */
+async function ofrecerBotones(chat, cmd, args) {
+  try {
+    if (!['scoring', 'completo', 'ar'].includes(cmd)) return;
+    const dni = String(args[0] || '').replace(/\D/g, '');
+    if (dni.length < 7) return;
+    await api('sendMessage', { chat_id: chat, text: 'Mas de ' + dni + ':', reply_markup: botonesFicha(dni) });
+  } catch (_) { /* best-effort: si falla, la respuesta principal ya salio */ }
 }
 
 async function iniciar() {
@@ -252,19 +304,38 @@ async function iniciar() {
    * vivo pero trabado (deadlock) no dejaba rastro. Una linea cada 30s le da al
    * vigilar.sh externo una senal de frescura del log para detectar el cuelgue. */
   setInterval(() => log('latido'), 30000);
+  /* Tormenta 409: un 409 aislado es normal (a veces sondeamos a mano), pero
+   * 3 en 5 minutos significa que hay OTRO poller peleando el token y el bot
+   * queda mudo. Salimos con exit(1): systemd (Restart=always) nos levanta en
+   * 5s con un solo poller. Ya paso 3 veces; cada vez fue intervencion manual. */
+  let errores409 = [];
   for (;;) {
-    const j = await api('getUpdates', { offset, timeout: 50, allowed_updates: ['message'] });
+    const j = await api('getUpdates', { offset, timeout: 50, allowed_updates: ['message', 'callback_query'] });
     if (!j || !j.ok) {
-      if (j && j.error_code === 409) log('ERROR 409: otro poller con el mismo token');
+      if (j && j.error_code === 409) {
+        const ahora = Date.now();
+        errores409 = errores409.filter((t) => ahora - t < 5 * 60 * 1000);
+        errores409.push(ahora);
+        log('ERROR 409: otro poller con el mismo token (' + errores409.length + ' en 5 min)');
+        if (errores409.length >= 3) {
+          log('tormenta 409: salgo para que systemd me reinicie limpio');
+          process.exit(1);
+        }
+      }
       else if (j) log('ERROR getUpdates: ' + (j.description || j.error_code));
       await sleep(5000);
       continue;
     }
+    errores409 = [];
     for (const up of j.result || []) {
       offset = up.update_id + 1;
       guardarOffset(offset);
       /* Sin await: un comando lento (scoring tarda segundos) no bloquea los
        * siguientes, y un cuelgue ya no deja mudo a todo el bot. */
+      if (up.callback_query) {
+        atenderCallback(up.callback_query).catch((e) => log('ERROR callback: ' + (e?.message || e)));
+        continue;
+      }
       atender(up.message || {}).catch((e) => log('ERROR atender: ' + (e?.message || e)));
     }
   }

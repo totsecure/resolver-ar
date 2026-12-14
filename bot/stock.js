@@ -470,6 +470,15 @@ async function cmdDomicilios(chat, args) {
   await enviarPre(chat, L.join(String.fromCharCode(10)));
 }
 
+/* Cartera NUESTRA: cruce del DNI con las listas propias (Credicuotas mora,
+ * multas rentas Cordoba). Consulta local del server, sin tocar ARGOS. */
+async function cmdCartera(chat, args) {
+  const dni = String(args[0] || '').replace(/\D/g, '');
+  if (dni.length < 7) { await enviar(chat, 'Uso: /cartera 30756789'); return; }
+  const t = await pedirTexto('/cartera/' + dni);
+  await enviarPre(chat, t);
+}
+
 async function cmdCuit(chat, args) {
   const v = String(args[0] || "").replace(/\D/g, "");
   if (v.length < 6) { await enviar(chat, "Uso: /cuit dni o cuit"); return; }
@@ -763,7 +772,7 @@ async function conNosis(fn) {
   try { return await fn(); } finally { nosisBotOcupado = false; }
 }
 
-export const COMANDOS = new Set(['cargar', 'stock', 'bins', 'resumen', 'bin', 'full', 'cc', 'movs', 'vender', 'entrega', 'dame', 'reentrega', 'devolver', 'baja', 'reservar', 'expirar', 'saldo', 'etiqueta', 'precio', 'precios', 'exportar', 'alertas', 'stats', 'backup', 'purgar', 'bininfo', 'saldeadas', 'pedir', 'revisar', 'random', 'info', 'scoring', 'completo', 'pdf', 'todo', 'fiscal', 'nosis', 'familia', 'ar', 'domicilios', 'cuit', 'randomargos', 'fallecido', 'argos', 'estado', 'prewarm', 'local', 'renaper', 'cache', 'limites', 'buscar', 'bus', 'vehiculo', 'patente', 'auto']);
+export const COMANDOS = new Set(['cargar', 'stock', 'bins', 'resumen', 'bin', 'full', 'cc', 'movs', 'vender', 'entrega', 'dame', 'reentrega', 'devolver', 'baja', 'reservar', 'expirar', 'saldo', 'etiqueta', 'precio', 'precios', 'exportar', 'alertas', 'stats', 'backup', 'purgar', 'bininfo', 'saldeadas', 'pedir', 'revisar', 'random', 'info', 'scoring', 'completo', 'pdf', 'todo', 'fiscal', 'nosis', 'familia', 'ar', 'domicilios', 'cuit', 'randomargos', 'fallecido', 'argos', 'estado', 'prewarm', 'local', 'renaper', 'cache', 'limites', 'buscar', 'bus', 'vehiculo', 'patente', 'auto', 'cartera']);
 
 /* === atajos === */
 export const ALIAS = {
@@ -893,6 +902,7 @@ export async function manejarStock(chatId, cmd, args = [], payload = '') {
     else if (c === 'renaper') await cmdRenaper(chatId, args);
     else if (c === 'cache') await cmdCache(chatId, args);
     else if (c === 'limites') await cmdLimites(chatId);
+    else if (c === 'cartera') await cmdCartera(chatId, args);
     };
     /* El timer se limpia al terminar: si no, queda vivo y dispara al pedo.
      * Y si correr() pierde el race, sigue vivo en segundo plano mandando
