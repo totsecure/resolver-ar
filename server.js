@@ -1020,7 +1020,10 @@ async function armarScoring(dni, completo) {
     }
     if (dif.length) L.push('', F('*** AVISO', 'datos NO confirmados por RENAPER: ' + dif.join(' | ')));
     if (Array.isArray(a.familia) && a.familia.length) {
-      L.push('', '=== FAMILIA (' + a.familia.length + ') ===');
+      /* El parentesco lo DEDUCE la IA de ARGOS (parentesco_deducido_ia): los
+       * DNIs, nombres y edades son datos; el vinculo es inferencia. Va en el
+       * titulo para que nadie lo lea como hecho. */
+      L.push('', '=== FAMILIA (' + a.familia.length + ', parentesco deducido por IA) ===');
       a.familia.forEach((f) => L.push('  ' + String(f.parentesco || '?').padEnd(14) + String(f.nombre || '?') + ' DNI ' + (f.dni || '?') + (f.edad != null ? ' (' + f.edad + ')' : '')));
     }
   } else {

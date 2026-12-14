@@ -675,7 +675,7 @@ async function cmdFamilia(chat, args) {
   const j = await pedir('/argos/' + dni, { forzar: '1' });
   const fam = (j && Array.isArray(j.familia)) ? j.familia : [];
   if (!fam.length) { await enviar(chat, 'Sin grupo familiar para ese DNI.'); return; }
-  const L = ['GRUPO FAMILIAR - ' + (j.nombreCompleto || dni)];
+  const L = ['GRUPO FAMILIAR - ' + (j.nombreCompleto || dni) + ' (parentesco deducido por IA)'];
   for (const f of fam) L.push('- ' + (f.nombre || '') + ' DNI ' + (f.dni || '-') + (f.edad ? ' (' + f.edad + ')' : '') + (f.parentesco ? ' [' + f.parentesco + ']' : ''));
   await enviarPre(chat, L.join(String.fromCharCode(10)));
 }
