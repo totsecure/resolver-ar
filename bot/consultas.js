@@ -26,7 +26,8 @@ const COMANDOS = new Set([
  * el scoring depende de que el usuario lea bien de donde viene. */
 const AYUDA = [
   '<b>COMO SE USA</b>',
-  'Manda el DNI solo, o con /scoring adelante. Ej: <code>30123456</code>',
+  'En privado: mandá el DNI solo. Ej: <code>30123456</code>',
+  'En <b>grupos</b> Telegram no entrega texto suelto: adelantá el / -> <code>/scoring 30123456</code> (el CUIL tambien sirve)',
   'Si no tenes el DNI, manda <b>apellido y nombre</b>: <code>PAPA CLAUDIO</code>',
   '',
   '<b>LO PRINCIPAL</b>',
