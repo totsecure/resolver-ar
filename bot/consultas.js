@@ -172,6 +172,9 @@ export async function atender(msg) {
   const ignorar = filtrarOrigen(msg);
   const enGrupo = Number(chat) < 0;
   const texto = typeof msg.text === 'string' ? msg.text.trim() : '';
+  /* En grupos, SOLO comandos: el titular no quiere que el bot se meta en la
+   * charla. DNI pelado, patente y texto libre siguen funcionando en privado. */
+  if (enGrupo && !texto.startsWith('/')) return;
   /* DNI PELADO: si mandan solo el numero, se asume /scoring. Obligar a escribir
    * "/scoring 30123456" cuando el 95% de las consultas es eso hacia perder
    * tiempo y generar typos (y un comando mal escrito contestaba "desconocido"
