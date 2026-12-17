@@ -713,11 +713,10 @@ async function pedirTextoFirme(ruta, intentos = 1) {
         const r = await fetch(baseUrl() + ruta + sep + q, { signal });
         if (!r.ok) throw new Error('server ' + r.status);
         return await r.text();
-      /* 12s quedaba CORTO: con ARGOS en rate limit sostenido, un DNI nuevo paga
-       * los reintentos de ARGOS + el fallback a NOSIS y pasaba de 20s. Los dos
-       * intentos morian por AbortError y el usuario veia "This operation was
-       * aborted". 25s cubre el peor caso medido (22-25s) con margen. */
-      }, 25000);
+      /* Mismo tope que la carrera del dispatcher: el server puede tardar ~29s
+       * (medido 2026-12-17) y el corte viejo de 25s devolvia AbortError aunque
+       * el scoring terminara bien. */
+      }, Number(process.env.BOT_TOPE_MS || 300000));
     } catch (e) { ultimo = e; if (i < intentos) await new Promise((r) => setTimeout(r, 1000)); }
   }
   throw ultimo || new Error('el server tardo demasiado, proba de nuevo');
