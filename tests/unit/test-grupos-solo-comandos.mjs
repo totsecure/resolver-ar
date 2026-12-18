@@ -14,6 +14,11 @@ test('grupo: corta todo texto que no empieza con / antes de rutear', () => {
     'falta el filtro de solo comandos en grupos');
 });
 
+test('grupo: comandos ajenos se ignoran sin ayuda', () => {
+  assert.match(bot, /if \(enGrupo\) return;\s*await enviar\(chat, 'Comando desconocido:/,
+    'los comandos de otros bots no deben molestar en grupos');
+});
+
 test('el filtro esta despues de definir enGrupo y texto', () => {
   const iGrupo = bot.indexOf('const enGrupo = Number(chat) < 0;');
   const iTexto = bot.indexOf("const texto = typeof msg.text");

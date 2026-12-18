@@ -219,6 +219,9 @@ export async function atender(msg) {
     return;
   }
   if (!COMANDOS.has(cmd)) {
+    /* En grupos conviven varios bots: los comandos ajenos se ignoran en
+     * silencio; la ayuda ante desconocidos queda solo para privado. */
+    if (enGrupo) return;
     await enviar(chat, 'Comando desconocido: /' + cmd + '\n\n' + AYUDA);
     return;
   }
