@@ -923,6 +923,7 @@ async function iniciar() {
 /* Watchdog: si el server local deja de escuchar, se relanza solo. */
 /* El bot ya vive bajo launchd: no hace falta sudo ni otro proceso. */
 let caidas = 0;
+let ultimoRelanzamiento = 0;
 setInterval(async () => {
   try {
     const r = await fetch("http://127.0.0.1:" + (process.env.PORT || 3001) + "/health", { signal: AbortSignal.timeout(1500) });
@@ -931,6 +932,11 @@ setInterval(async () => {
   caidas += 1;
   if (caidas < 2) return;
   caidas = 0;
+  /* Si el relanzamiento no puede con el server (p. ej. sin RESOLVER_SERVICIO
+   * en Linux, que caia a scripts/server.sh con RAIZ de macOS), no repetir el
+   * intento cada 10s: un enfriamiento de 60s evita el loop de "relanzando". */
+  if (Date.now() - ultimoRelanzamiento < 60000) return;
+  ultimoRelanzamiento = Date.now();
   log("watchdog: server caido, relanzando");
   try {
     /* Via server.sh: carga datos/server.env (token incluido) y deja el pidfile,

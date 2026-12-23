@@ -910,7 +910,7 @@ export async function manejarStock(chatId, cmd, args = [], payload = '') {
 
 async function pedirTelegram(url, opciones, intentos = 3) {
   let ultimo = null;
-  for (let i = 1; i <= intentos; i  ) {
+  for (let i = 1; i <= intentos; i++) {
     try {
       const r = await fetch(url, opciones);
       if (r.status >= 500 && i < intentos) { await new Promise((res) => setTimeout(res, 2000)); continue; }
@@ -925,7 +925,7 @@ async function pedirTelegram(url, opciones, intentos = 3) {
 
 async function apiFirme(metodo, params, intentos = 1) {
   let ultimo = null;
-  for (let i = 1; i <= intentos; i  ) {
+  for (let i = 1; i <= intentos; i++) {
     try { return await api(metodo, params); }
     catch (e) {
       ultimo = e;
@@ -943,21 +943,38 @@ const conTimeout = async (fn, ms) => {
   try { return await fn(ctrl.signal); } finally { clearTimeout(t); }
 };
 
-async function pedirFirme(ruta, params = {}, cuerpo = null) {
-  return conTimeout(async (signal) => {
-    const q = new URLSearchParams({ token: process.env.RESOLVER_TOKEN || '', ...params });
-    const opciones = { method: cuerpo ? 'POST' : 'GET', signal };
-    if (cuerpo) { opciones.headers = { 'content-type': 'application/json' }; opciones.body = JSON.stringify(cuerpo); }
-    const r = await fetch(baseUrl() + ruta + '?' + q, opciones);
-    const texto = await r.text();
-    try { return JSON.parse(texto); } catch (_) { return { error: texto.slice(0, 300) }; }
-  }, 12000);
+async function pedirFirme(ruta, params = {}, cuerpo = null, intentos = 2) {
+  let ultimo = null;
+  for (let i = 1; i <= intentos; i++) {
+    try {
+      return await conTimeout(async (signal) => {
+        const q = new URLSearchParams({ token: process.env.RESOLVER_TOKEN || '', ...params });
+        const opciones = { method: cuerpo ? 'POST' : 'GET', signal };
+        if (cuerpo) { opciones.headers = { 'content-type': 'application/json' }; opciones.body = JSON.stringify(cuerpo); }
+        const r = await fetch(baseUrl() + ruta + '?' + q, opciones);
+        const texto = await r.text();
+        try { return JSON.parse(texto); } catch (_) { return { error: texto.slice(0, 300) }; }
+      /* Igual que pedirTextoFirme: /ar y /local pasan por ARGOS y pueden tardar
+       * 20-90s (medido 12.3s y 10.9s); el corte viejo de 12s abortaba comandos
+       * que el server si iba a responder. Mismo tope que el resto del bot. */
+      }, Number(process.env.BOT_TOPE_MS || 300000));
+    } catch (e) {
+      ultimo = e;
+      /* Un server que se esta reiniciando (fetch failed / ECONNREFUSED) o un
+       * timeout transitorio se reintenta una vez; un HTTP 4xx no. */
+      const msg = String((e && (e.message || e.name)) || e);
+      const transitorio = /fetch failed|ECONNREFUSED|ECONNRESET|ETIMEDOUT|abort|timeout|socket/i.test(msg);
+      if (i < intentos && transitorio) { await new Promise((r) => setTimeout(r, 1500)); continue; }
+      throw e;
+    }
+  }
+  throw ultimo;
 }
 pedir = pedirFirme;
 
 async function apiFirme2(metodo, params, intentos = 2) {
   let ultimo = null;
-  for (let i = 1; i <= intentos; i  ) {
+  for (let i = 1; i <= intentos; i++) {
     try {
       return await conTimeout(async (signal) => {
         const r = await fetch('https://api.telegram.org/bot' + process.env.TELEGRAM_TOKEN + '/' + metodo, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(params), signal });
@@ -973,7 +990,7 @@ api = apiFirme2;
 
 async function pedirTelegram2(url, opciones, intentos = 3) {
   let ultimo = null;
-  for (let i = 1; i <= intentos; i  ) {
+  for (let i = 1; i <= intentos; i++) {
     try { return await conTimeout((signal) => fetch(url, { ...opciones, signal }), 25000); }
     catch (e) { ultimo = e; if (i < intentos) await new Promise((r) => setTimeout(r, 2000)); }
   }

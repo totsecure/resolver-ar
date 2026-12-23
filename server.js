@@ -1110,7 +1110,22 @@ async function armarScoring(dni, completo, cuilAportado) {
   /* SIEMPRE se lee el informe cacheado, tambien cuando el BCRA contesto: su
    * situacion entra en el veredicto como una fuente mas (manda la peor).
    * informeDeDni es sincrona (solo cache; si esta viejo refresca atras). */
-  const infT = informe.informeDeDni(dni);
+
+  /* El dueño pidio NOSIS SIEMPRE (con BCRA disponible tambien): score,
+   * endeudamiento, laboral, cheques y NSE completan el scoring aunque el
+   * BCRA responda. Se espera con el tope interior y, si NOSIS no llega,
+   * queda el bloque BCRA de siempre (no se degrada a gris).
+   * HOIST: la espera va ANTES de las ramas, asi tambien se espera cuando
+   * ARGOS vino mudo (`!a.nombreCompleto`) o no hay CUIL. Antes esas ramas
+   * salteaban el informe y devolvian solo "sin nombre en ARGOS". */
+  let inf = informe.informeDeDni(dni);
+  if (!inf) {
+    const restante = Math.max(0, TOPE_INFORME_MS - (Date.now() - arranque));
+    const tope = new Promise((r) => setTimeout(() => r(null), restante));
+    inf = await Promise.race([informe.informeFresco(dni).catch(() => null), tope]);
+  }
+
+  const infT = inf || informe.informeDeDni(dni);
   /* ¿El CUIL con el que se consulto es DATO o es ADIVINADO? Solo vale como
    * dato si lo confirmo una fuente: padron AFIP, RENAPER, el propio BCRA (que
    * devuelve la denominacion: si coincide con ARGOS, el CUIL era el bueno) o
@@ -1168,6 +1183,8 @@ async function armarScoring(dni, completo, cuilAportado) {
    * en negrita y con barras de color FUERA del <pre>: adentro no admite HTML. */
   if (ver) L.push('VEREDICTO: ' + ver);
   L.push('', '=== SCORING CREDITICIO (BCRA) ===');
+
+
   if (!a || !a.nombreCompleto) {
     L.push(F('BCRA', b && b.estado === 'DISPONIBLE' ? ('titular ' + (b.denominacion || '?') + ' - sin nombre en ARGOS')
       : b && b.estado === 'SIN_DATOS' ? 'consultado en los ' + cuitsProbados.length + ' CUIL posibles: no figura (sin historial)'
@@ -1180,62 +1197,60 @@ async function armarScoring(dni, completo, cuilAportado) {
     /* Ni ARGOS ni ninguna de las variantes de CUIL que probamos existen en el
      * BCRA. No es que "no se consulto": se probaron y no figura. */
     L.push(F('SITUACION', '\u{1F7E9} SIN HISTORIAL - ninguna de las ' + (cuitsProbados.length || 0) + ' variantes de CUIL de este DNI figura en el BCRA. Sin registro de deuda bancaria.'));
-  } else {
-    /* El dueño pidio NOSIS SIEMPRE (con BCRA disponible tambien): score,
-     * endeudamiento, laboral, cheques y NSE completan el scoring aunque el
-     * BCRA responda. Se espera con el tope interior y, si NOSIS no llega,
-     * queda el bloque BCRA de siempre (no se degrada a gris). */
-    let inf = informe.informeDeDni(dni);
-    if (!inf) {
-      const restante = Math.max(0, TOPE_INFORME_MS - (Date.now() - arranque));
-      const tope = new Promise((r) => setTimeout(() => r(null), restante));
-      inf = await Promise.race([informe.informeFresco(dni).catch(() => null), tope]);
+  }
+
+  /* El bloque NOSIS ya no vive solo en la rama con CUIL: se muestra siempre
+   * que el informe exista (mismo tope). */
+  if (inf && inf.situacionBcra) {
+    /* El informe trae la situacion igual que el BCRA ("5", "Sin deudas...").
+     * Cuando el BCRA TAMBIEN contesto, la linea SITUACION es la del BCRA (es
+     * el dato oficial y el que manda en el veredicto) y la de NOSIS va aparte
+     * como SIT. NOSIS: si no, un caso BCRA 1 / NOSIS 5 mostraba verde arriba
+     * y rojo abajo sin explicar nada (caso real 20351761432). */
+    const nSit = esperadoDeNosis(inf.situacionBcra);
+    const txtSit = nSit != null ? (SIT_BCRA[nSit] || inf.situacionBcra) : inf.situacionBcra;
+    const bcraManda = b && b.estado === 'DISPONIBLE';
+    /* En la rama !cuit ya se imprimio una linea SITUACION (SIN HISTORIAL):
+     * la de NOSIS va como SIT. NOSIS para no repetir la etiqueta. */
+    const yaHaySit = bcraManda || (a && a.nombreCompleto && !cuit);
+    L.push(F(yaHaySit ? 'SIT. NOSIS' : 'SITUACION', semaforoTxt(inf.situacionBcra) + ' ' + txtSit + '  (NOSIS)'));
+    /* Discrepancia fuerte entre las dos fuentes: se dice, no se elige en
+     * silencio. El veredicto sigue al BCRA, que es el registro oficial. */
+    const nBcra = bcraManda ? esperadoDeNosis(b.situacion) : null;
+    if (nBcra != null && nSit != null && nBcra !== nSit) {
+      L.push(F('OJO', 'las fuentes discrepan: NOSIS dice situacion ' + nSit + ' y el BCRA ' + nBcra + '. El veredicto toma la PEOR (' + Math.max(nSit, nBcra) + '), asi que no lo operes sin revisar.'));
     }
-    if (inf && inf.situacionBcra) {
-      /* El informe trae la situacion igual que el BCRA ("5", "Sin deudas...").
-       * Cuando el BCRA TAMBIEN contesto, la linea SITUACION es la del BCRA (es
-       * el dato oficial y el que manda en el veredicto) y la de NOSIS va aparte
-       * como SIT. NOSIS: si no, un caso BCRA 1 / NOSIS 5 mostraba verde arriba
-       * y rojo abajo sin explicar nada (caso real 20351761432). */
-      const nSit = esperadoDeNosis(inf.situacionBcra);
-      const txtSit = nSit != null ? (SIT_BCRA[nSit] || inf.situacionBcra) : inf.situacionBcra;
-      const bcraManda = b && b.estado === 'DISPONIBLE';
-      L.push(F(bcraManda ? 'SIT. NOSIS' : 'SITUACION', semaforoTxt(inf.situacionBcra) + ' ' + txtSit + '  (NOSIS)'));
-      /* Discrepancia fuerte entre las dos fuentes: se dice, no se elige en
-       * silencio. El veredicto sigue al BCRA, que es el registro oficial. */
-      const nBcra = bcraManda ? esperadoDeNosis(b.situacion) : null;
-      if (nBcra != null && nSit != null && nBcra !== nSit) {
-        L.push(F('OJO', 'las fuentes discrepan: NOSIS dice situacion ' + nSit + ' y el BCRA ' + nBcra + '. El veredicto toma la PEOR (' + Math.max(nSit, nBcra) + '), asi que no lo operes sin revisar.'));
+    if (inf.endeudamiento) L.push(F('ENDEUDA.', inf.endeudamiento + '  (NOSIS)'));
+    if (inf.laboral) L.push(F('LABORAL', inf.laboral + '  (NOSIS)'));
+    if (inf.bureau) L.push(F('BUREAU', inf.bureau + '  (NOSIS)'));
+    if (inf.cheques) L.push(F('CHEQUES', inf.cheques + '  (NOSIS)'));
+    if (inf.nse) L.push(F('NSE', inf.nse + '  (NOSIS)'));
+    if (inf.score != null) L.push(F('SCORE NOSIS', String(inf.score) + '  (NOSIS, 1-999)'));
+    /* Sin esto, un 404 del BCRA con informe NOSIS cacheado no aclara en
+     * ningun lado que el BCRA no lo tiene: el verde "sin historial" solo
+     * se veia en el veredicto de arriba. */
+    if (b && b.estado === 'SIN_DATOS') L.push(F('BCRA', 'no figura en la Central de Deudores (sin historial)'));
+    /* BCRA disponible ademas del NOSIS: el detalle de entidades completa lo
+     * que NOSIS resume en "endeudamiento". Vale para los dos estados. */
+    if (b && b.estado === 'DISPONIBLE') {
+      const sit = SIT_BCRA[String(b.situacion).charAt(0)] || b.situacion;
+      L.push(F('DETALLE BCRA', semaforo(b.situacion) + ' ' + sit));
+      L.push(F('DEUDA', b.deudaTotal ? ('$' + b.deudaTotal.toLocaleString('es-AR') + ' en ' + b.entidades + ' entidad(es)') : 'sin financiaciones'));
+      if (b.detalle) L.push(F('ENTIDADES', b.detalle));
+      L.push(F('PERIODO', b.periodo));
+      if (b.denominacion) {
+        const conv = !a || !a.nombreCompleto ? ''
+          : normN(b.denominacion) === normN(a.nombreCompleto) ? ' (coincide)' : ' *** NO COINCIDE CON ARGOS ***';
+        L.push(F('TITULAR', b.denominacion + conv));
       }
-      if (inf.endeudamiento) L.push(F('ENDEUDA.', inf.endeudamiento + '  (NOSIS)'));
-      if (inf.laboral) L.push(F('LABORAL', inf.laboral + '  (NOSIS)'));
-      if (inf.bureau) L.push(F('BUREAU', inf.bureau + '  (NOSIS)'));
-      if (inf.cheques) L.push(F('CHEQUES', inf.cheques + '  (NOSIS)'));
-      if (inf.nse) L.push(F('NSE', inf.nse + '  (NOSIS)'));
-      if (inf.score != null) L.push(F('SCORE NOSIS', String(inf.score) + '  (NOSIS, 1-999)'));
-      /* Sin esto, un 404 del BCRA con informe NOSIS cacheado no aclara en
-       * ningun lado que el BCRA no lo tiene: el verde "sin historial" solo
-       * se veia en el veredicto de arriba. */
-      if (b.estado === 'SIN_DATOS') L.push(F('BCRA', 'no figura en la Central de Deudores (sin historial)'));
-      /* BCRA disponible ademas del NOSIS: el detalle de entidades completa lo
-       * que NOSIS resume en "endeudamiento". Vale para los dos estados. */
-      if (b.estado === 'DISPONIBLE') {
-        const sit = SIT_BCRA[String(b.situacion).charAt(0)] || b.situacion;
-        L.push(F('DETALLE BCRA', semaforo(b.situacion) + ' ' + sit));
-        L.push(F('DEUDA', b.deudaTotal ? ('$' + b.deudaTotal.toLocaleString('es-AR') + ' en ' + b.entidades + ' entidad(es)') : 'sin financiaciones'));
-        if (b.detalle) L.push(F('ENTIDADES', b.detalle));
-        L.push(F('PERIODO', b.periodo));
-        if (b.denominacion) {
-          L.push(F('TITULAR', b.denominacion + (normN(b.denominacion) === normN(a.nombreCompleto) ? ' (coincide)' : ' *** NO COINCIDE CON ARGOS ***')));
-        }
-      }
-    } else if (b.estado === 'SIN_DATOS') {
+    }
+  } else if (a && a.nombreCompleto && cuit) {
+    if (b && b.estado === 'SIN_DATOS') {
       L.push(F('SITUACION', (cuilSeguro ? '\u{1F7E9} SIN HISTORIAL' : '\u{2B1C} SIN DATOS CONFIRMADOS') + ' - la persona no figura en la Central de Deudores del BCRA (se probaron ' + cuitsProbados.length + ' variantes de CUIL). Nunca tomo deuda bancaria, o no la tomo desde hace mucho.'
         + (cuilFuente ? '' : '  OJO: no pudimos confirmar su CUIL con ninguna fuente, se probaron variantes derivadas del DNI.')));
-      /* El texto depende de si el proveedor YA dijo que no tiene informe. */
       L.push(F('NOSIS', textoNosis(dni)));
     } else {
-      L.push(F('SITUACION', '\u{2B1C} NO DISPONIBLE (' + b.detalle + ')'));
+      L.push(F('SITUACION', '\u{2B1C} NO DISPONIBLE (' + (b && b.detalle) + ')'));
       L.push(F('NOSIS', textoNosis(dni)));
     }
   }
