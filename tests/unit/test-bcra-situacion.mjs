@@ -136,3 +136,13 @@ test('multa IMPAGA baja un veredicto EN REGLA a OJO', () => {
   assert.match(srv, /multa IMPAGA en el BCRA/);
   assert.match(srv, /EN REGLA/);
 });
+
+test('la situacion del BCRA sale siempre, antes de las ramas de ARGOS', () => {
+  const srv = fs.readFileSync(new URL('../../server.js', import.meta.url), 'utf8');
+  const ini = srv.indexOf('=== SCORING CREDITICIO (BCRA) ===');
+  const i = srv.indexOf("SITUACION', semaforo(sitB)", ini);
+  assert.ok(i > ini, 'no se imprime la situacion del BCRA');
+  assert.ok(i < srv.indexOf('if (!a || !a.nombreCompleto)', ini), 'la situacion quedo despues de la rama sin nombre');
+  assert.match(srv, /SIT_BCRA = \{ 0:/, 'el mapa no contempla la situacion 0');
+  assert.doesNotMatch(srv, /'DETALLE BCRA'/, 'quedo el rotulo viejo DETALLE BCRA');
+});

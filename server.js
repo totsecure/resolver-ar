@@ -685,7 +685,7 @@ app.get('/informe/:dni', soloLectura, async (q, s) => {
    GET /completo/:dni -> lo mismo + identidad completa + familia.
    El scoring sale de BCRA usando el CUIL que devuelve ARGOS (sirve aunque el
    DNI no figure en el padron). Lo impositivo sale del padron, solo si figura. */
-const SIT_BCRA = { 1: '1 - normal', 2: '2 - riesgo bajo', 3: '3 - con problemas', 4: '4 - alto riesgo', 5: '5 - irrecuperable', 6: '6 - irrecup. disp. tecnica' };
+const SIT_BCRA = { 0: '0 - sin situacion informada', 1: '1 - normal', 2: '2 - riesgo bajo', 3: '3 - con problemas', 4: '4 - alto riesgo', 5: '5 - irrecuperable', 6: '6 - irrecup. disp. tecnica' };
 /* Semaforo crediticio: verde se opera, amarillo se duda, rojo no se usa.
    1-2 verde (paga), 3-4 amarillo (atrasos serios), 5-6 rojo (perdido). */
 const SIT_EMOJI = { 1: '\u{1F7E9}', 2: '\u{1F7E9}', 3: '\u{1F7E8}', 4: '\u{1F7E5}', 5: '\u{1F7E5}', 6: '\u{1F7E5}' };
@@ -1201,6 +1201,22 @@ async function armarScoring(dni, completo, cuilAportado) {
   L.push('', '=== SCORING CREDITICIO (BCRA) ===');
 
 
+  /* El informe del BCRA va PRIMERO y sale siempre que el BCRA haya contestado:
+   * es el registro oficial. Antes la situacion solo se imprimia si ademas
+   * habia informe NOSIS, asi que un caso como 42476954 (situacion 5, ARGOS
+   * mudo) mostraba el veredicto rojo sin una sola linea de situacion. */
+  if (b && b.estado === 'DISPONIBLE') {
+    const sitB = String(b.situacion).charAt(0);
+    L.push(F('SITUACION', semaforo(sitB) + ' ' + (SIT_BCRA[sitB] || b.situacion) + '  (BCRA)'));
+    L.push(F('DEUDA', b.deudaTotal ? ('$' + b.deudaTotal.toLocaleString('es-AR') + ' en ' + b.entidades + ' entidad(es)') : 'sin financiaciones'));
+    if (b.detalle) L.push(F('ENTIDADES', b.detalle));
+    L.push(F('PERIODO', b.periodo));
+    if (b.denominacion && a && a.nombreCompleto) {
+      const conv = normN(b.denominacion) === normN(a.nombreCompleto) ? ' (coincide)' : ' *** NO COINCIDE CON ARGOS ***';
+      L.push(F('TITULAR', b.denominacion + conv));
+    }
+  }
+
   if (!a || !a.nombreCompleto) {
     L.push(F('BCRA', b && b.estado === 'DISPONIBLE' ? ('titular ' + (b.denominacion || '?') + ' - sin nombre en ARGOS')
       : b && b.estado === 'SIN_DATOS' ? 'consultado en los ' + cuitsProbados.length + ' CUIL posibles: no figura (sin historial)'
@@ -1246,20 +1262,6 @@ async function armarScoring(dni, completo, cuilAportado) {
      * ningun lado que el BCRA no lo tiene: el verde "sin historial" solo
      * se veia en el veredicto de arriba. */
     if (b && b.estado === 'SIN_DATOS') L.push(F('BCRA', 'no figura en la Central de Deudores (sin historial)'));
-    /* BCRA disponible ademas del NOSIS: el detalle de entidades completa lo
-     * que NOSIS resume en "endeudamiento". Vale para los dos estados. */
-    if (b && b.estado === 'DISPONIBLE') {
-      const sit = SIT_BCRA[String(b.situacion).charAt(0)] || b.situacion;
-      L.push(F('DETALLE BCRA', semaforo(b.situacion) + ' ' + sit));
-      L.push(F('DEUDA', b.deudaTotal ? ('$' + b.deudaTotal.toLocaleString('es-AR') + ' en ' + b.entidades + ' entidad(es)') : 'sin financiaciones'));
-      if (b.detalle) L.push(F('ENTIDADES', b.detalle));
-      L.push(F('PERIODO', b.periodo));
-      if (b.denominacion) {
-        const conv = !a || !a.nombreCompleto ? ''
-          : normN(b.denominacion) === normN(a.nombreCompleto) ? ' (coincide)' : ' *** NO COINCIDE CON ARGOS ***';
-        L.push(F('TITULAR', b.denominacion + conv));
-      }
-    }
   } else if (a && a.nombreCompleto && cuit) {
     if (b && b.estado === 'SIN_DATOS') {
       L.push(F('SITUACION', (cuilSeguro ? '\u{1F7E9} SIN HISTORIAL' : '\u{2B1C} SIN DATOS CONFIRMADOS') + ' - la persona no figura en la Central de Deudores del BCRA (se probaron ' + cuitsProbados.length + ' variantes de CUIL). Nunca tomo deuda bancaria, o no la tomo desde hace mucho.'
