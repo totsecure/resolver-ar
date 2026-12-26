@@ -167,3 +167,22 @@ test('si el BCRA trae cheques, la linea NOSIS se rotula CHEQUES NOSIS', () => {
   const srv = fs.readFileSync(new URL('../../server.js', import.meta.url), 'utf8');
   assert.match(srv, /hayChequesBcra \? 'CHEQUES NOSIS' : 'CHEQUES'/);
 });
+
+test('la escala de colores del titular queda clavada (1-2 verde, 3 amarillo, 4-6 rojo)', () => {
+  const srv = fs.readFileSync(new URL('../../server.js', import.meta.url), 'utf8');
+  const mapa = "const SIT_EMOJI = { 1: '\\u{1F7E9}', 2: '\\u{1F7E9}', 3: '\\u{1F7E8}', 4: '\\u{1F7E5}', 5: '\\u{1F7E5}', 6: '\\u{1F7E5}' };";
+  assert.ok(srv.includes(mapa), 'cambiaron los colores de la escala');
+  assert.ok(srv.includes("const SIT_VEREDICTO = { 1: 'EN REGLA', 2: 'EN REGLA', 3: 'OJO', 4: 'NO USABLE', 5: 'NO USABLE', 6: 'NO USABLE' }"), 'cambio la escala del veredicto');
+  assert.match(srv, /L\.push\(F\('SITUACION', semaforo\(sitB\)/, 'la situacion no usa el semaforo');
+  assert.match(srv, /con multa IMPAGA en el BCRA\)'/, 'el cheque no baja a amarillo');
+  assert.doesNotMatch(srv, /cheques rechazados con multa IMPAGA[\s\S]{0,40}NO USABLE/, 'el cheque no deberia saltar a rojo');
+});
+
+test('el detalle tiene tope propio y no repite el GET de deudas', () => {
+  const srv = fs.readFileSync(new URL('../../server.js', import.meta.url), 'utf8');
+  assert.match(srv, /Promise\.race\(\[\s*consultarSituacion\(cuit, \{ crudo: b && b\.crudo \}\)/, 'se perdio el paso del crudo o el tope');
+  assert.match(srv, /setTimeout\(\(\) => r\(null\), 2500\)/, 'no hay tope de 2,5s para el detalle');
+  const mod = fs.readFileSync(new URL('../../lib/bcra-situacion.js', import.meta.url), 'utf8');
+  assert.match(mod, /opciones\.crudo \? Promise\.resolve/, 'el modulo no reusa las deudas');
+  assert.match(mod, /TTL_HIST/, 'no hay cache del historial');
+});

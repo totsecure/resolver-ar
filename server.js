@@ -892,8 +892,12 @@ async function armarScoring(dni, completo, cuilAportado, opciones = {}) {
    * ya lo encuentra cacheado). TOPE_ARGOS_MS es holgado para el caso normal
    * (RENAPER responde en 1-3s) y corto para el caso bloqueado. */
   const topeArgos = new Promise((ok) => setTimeout(() => ok(null), TOPE_ARGOS_MS));
-  const a = (await Promise.race([persona.argosDe(dni, {}).catch(() => null), topeArgos])) || {};
-  let cuit = String(a.cuit || '').replace(/\D/g, '');
+  /* ARGOS arranca YA y no se espera para disparar los pedidos al BCRA: el CUIL
+   * del padron es local y esta primero. Esperarlo antes era sumarle su latencia
+   * (0-4s) al scoring sin necesidad. */
+  const argosP = persona.argosDe(dni, {}).catch(() => null);
+  let a = {};
+  let cuit = '';
   const L = [];
   /* El BCRA toma CUIL, no DNI. El CUIL que trae ARGOS no siempre es el que el
    * BCRA reconoce (ej. DNI 30498210: ARGOS dice 27..., pero tambien hay casos
@@ -920,11 +924,24 @@ async function armarScoring(dni, completo, cuilAportado, opciones = {}) {
     const cuilPadron = renaper.cuilDelPadron(dni);
     const genPadron = renaper.generoPorCuit(dni);
     if (cuilPadron) { cands.push(cuilPadron); if (!cuit) { cuit = cuilPadron; cuilFuente = 'PADRON AFIP'; } }
-    /* El CUIL que ya trajo ARGOS (padron de la base local, campo cuit) es DATO
-     * y no cuesta ninguna llamada: los datos ya estan pedidos arriba. */
-    const cuilArgos = String((a && a.cuit) || '').replace(/\D/g, '');
+    /* Se dispara el BCRA con lo que ya es DATO (aportado + padron). Cada pedido
+     * se guarda en `pedidos` y se espera al final, en orden de prioridad: asi
+     * el que acierta llega mientras todavia resolvemos ARGOS. */
+    const pedidos = new Map();
+    const pedir = (p) => {
+      if (!pedidos.has(p)) pedidos.set(p, consultarBcra(p).then((r) => ({ p, r })).catch(() => ({ p, r: null })));
+    };
+    for (const p of cands) pedir(p);
+    /* ARGOS con tope, DESPUES de tener el BCRA en vuelo. */
+    a = (await Promise.race([argosP, topeArgos])) || {};
+    /* El CUIL de ARGOS (base local, campo cuit) es DATO y entra TERCERO en la
+     * prioridad: detras del aportado y del padron, delante de los derivados. */
+    const cuilArgos = String(a.cuit || '').replace(/\D/g, '');
     if (cuilArgos.length === 11 && !cands.includes(cuilArgos)) {
-      cands.push(cuilArgos);
+      const pos = cuilPadron ? cands.indexOf(cuilPadron) + 1 : (cuilProp.length === 11 ? 1 : 0);
+      cands.splice(pos, 0, cuilArgos);
+      reales = new Set([...reales, cuilArgos]);
+      pedir(cuilArgos);
       if (!cuit) { cuit = cuilArgos; cuilFuente = 'padron de la base local (ARGOS)'; }
     }
     /* RENAPER dedicado: es la fuente de verdad del CUIL y cuesta una llamada.
@@ -946,7 +963,7 @@ async function armarScoring(dni, completo, cuilAportado, opciones = {}) {
      * de ARGOS (RENAPER, ~2s) y los prefijos derivados cubren el caso, y el
      * BCRA es el que termina desempatando igual. */
     let eNosis = null;
-    try {
+    if (!soloOficial) try {
       const tope = new Promise((r) => setTimeout(() => r(null), NOSIS_TOPE_MS));
       eNosis = await Promise.race([
         nosis.datosDeDni(dni, { red: true, timeoutMs: NOSIS_TOPE_MS }).catch(() => null),
@@ -970,13 +987,19 @@ async function armarScoring(dni, completo, cuilAportado, opciones = {}) {
       const c = p + d8 + v;
       if (!cands.includes(c)) cands.push(c);
     }
+    /* Dispara tambien los derivados: los de arriba ya estan en vuelo. */
+    for (const p of cands) pedir(p);
     /* Si ARGOS ya nos dio un CUIL, no es una variante derivada del DNI: es un
      * dato observado de RENAPER. Se marca como tal para que el aviso de abajo
      * ("no pudimos confirmar su CUIL") no mienta: ARGOS lo dio en la linea de
      * arriba y el texto se contradecia solo. */
     if (!cuilPadron && cuit && cands[0] === cuit) cuilFuente = 'RENAPER (via ARGOS)';
-    for (const p of cands) {
-      const r = await consultarBcra(p);
+    /* Los CUIL se prueban EN PARALELO: 5 pedidos secuenciales de ~1s cada uno
+     * eran 5s de espera pura (caso 27239351610: 18s de scoring). En paralelo
+     * el que acierta llega junto con los que dan 404, y el desempate sigue el
+     * orden de la lista (el primero de `cands` manda). */
+    const probados = await Promise.all(cands.map((p) => pedidos.get(p) || consultarBcra(p).then((r) => ({ p, r })).catch(() => ({ p, r: null }))));
+    for (const { p, r } of probados) {
       cuitsProbados.push(p);
       if (r && r.estado === 'DISPONIBLE') {
         cuitProbado = true; cuilFuente = 'BCRA';
@@ -1148,8 +1171,14 @@ async function armarScoring(dni, completo, cuilAportado, opciones = {}) {
    * de historial. Va ANTES del veredicto porque un cheque con multa IMPAGA
    * (dato oficial, no de NOSIS) tiene que bajarlo. Siempre fresco, sin cache.
    * Ojo: el castigo por BCRA caido evita 3 requests al pedo. */
+  /* Tope duro de 2,5 s: cheques e historial son complemento, no pueden demorar
+   * el veredicto. Si no llegan, el informe sale igual (la situacion ya vino en
+   * `b`) y el GET sigue en segundo plano para llenar el cache del historial. */
   const sc = (cuit && !bcraCaido())
-    ? await consultarSituacion(cuit).catch(() => null)
+    ? await Promise.race([
+      consultarSituacion(cuit, { crudo: b && b.crudo }).catch(() => null),
+      new Promise((r) => setTimeout(() => r(null), 2500))
+    ])
     : null;
 
   const cuilSeguro = !nombreDiscrepa && !!(informeCuilProbado(infT, cuitsProbados) || nombreCoincide
