@@ -567,16 +567,12 @@ async function cmdInfo(chat, args) {
 async function cmdScoring(chat, args) {
   const dni = String(args[0] || '').replace(/\D/g, '');
   if (dni.length < 7 || (dni.length > 8 && dni.length !== 11)) { await enviar(chat, 'Uso: /scoring 30756789 (DNI) o /scoring 20307567893 (CUIL)'); return; }
-  /* Aviso de progreso ANTES de arrancar cuando el informe no esta cacheado:
-   * el scoring ahora espera el NOSIS completo (hasta 4 min la primera vez) y
-   * el silencio en ese lapso parece cuelgo. Con cache no molesta. */
-  try {
-    const pin = await pedir('/informe-pdf/' + dni);
-    if (pin && pin.estado === 'preparando') {
-      await enviar(chat, '🔎 Generando informe NOSIS de ' + dni + ' (tarda 1-2 min la primera vez). En cuanto esté, te mando el scoring completo.');
-    }
-  } catch (_) { /* el aviso es best-effort: si falla, seguimos igual */ }
-  const t = await pedirTexto('/scoring/' + dni + '?forzar=1');
+  /* /scoring es la via RAPIDA y OFICIAL: sale del registro del BCRA y NO
+   * espera el informe NOSIS (si esta cacheado, igual se muestra abajo). Antes
+   * avisaba "generando informe" y se colgaba hasta 4 minutos: el dato oficial
+   * no depende de NOSIS. El informe completo va por /completo o /ar. */
+  await enviar(chat, '⏳ Consultando la Central de Deudores del BCRA (fuente oficial)...');
+  const t = await pedirTexto('/scoring/' + dni + '?oficial=1&forzar=1');
   await enviarPre(chat, t);
 }
 

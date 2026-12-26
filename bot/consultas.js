@@ -31,7 +31,7 @@ const AYUDA = [
   'Si no tenes el DNI, manda <b>apellido y nombre</b>: <code>PAPA CLAUDIO</code>',
   '',
   '<b>LO PRINCIPAL</b>',
-  '/scoring &lt;dni&gt; - veredicto + situacion crediticia. <b>Lo mas usado</b>',
+  '/scoring &lt;dni&gt; - veredicto + situacion, cheques e historial del <b>BCRA oficial</b>. <b>Lo mas usado</b>',
   '  → Situacion 1-6 y deuda en bancos, del <b>BCRA</b> (Central de Deudores, oficial)',
   '/completo &lt;dni&gt; - todo junto: identidad, impositivo y scoring',
   '  → Identidad (RENAPER/ARGOS) + situacion AFIP + scoring BCRA',

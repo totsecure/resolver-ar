@@ -869,7 +869,9 @@ function normalizarDoc(bruto) {
   return { dni: '', cuil: null, error: 'DNI o CUIL invalido: ' + bruto };
 }
 
-async function armarScoring(dni, completo, cuilAportado) {
+/* opciones.soloOficial: /scoring oficial. No espera NOSIS (solo usa el informe
+ * si ya esta cacheado) — el dato que manda es el registro del BCRA. */
+async function armarScoring(dni, completo, cuilAportado, opciones = {}) {
   const F = (k, v) => k.padEnd(13) + (v == null || v === '' ? 'NO INFORMADO' : v);
   /* El informe NOSIS se ENCOLA ACA, lo primero de todo, para que corra en
    * paralelo mientras resolvemos ARGOS/NOSIS/BCRA. Antes se encolaba al final:
@@ -878,7 +880,8 @@ async function armarScoring(dni, completo, cuilAportado) {
    * se caia al gris teniendo el informe casi listo. Encolado temprano, cuando
    * llegamos a la rama del veredicto ya lleva varios segundos de ventaja. */
   const arranque = Date.now();
-  informe.precalentar(dni);
+  const soloOficial = !!opciones.soloOficial;
+  if (!soloOficial) informe.precalentar(dni);
   /* SIN forzar: con forzar se ignora el cache y se ESPERA el refresco contra
    * ARGOS, que tarda ~25s. El cache tiene TTL de 30 dias y cuando esta viejo
    * datosDeDni devuelve lo viejo al toque y refresca en background. */
@@ -1120,7 +1123,7 @@ async function armarScoring(dni, completo, cuilAportado) {
    * ARGOS vino mudo (`!a.nombreCompleto`) o no hay CUIL. Antes esas ramas
    * salteaban el informe y devolvian solo "sin nombre en ARGOS". */
   let inf = informe.informeDeDni(dni);
-  if (!inf) {
+  if (!inf && !soloOficial) {
     const restante = Math.max(0, TOPE_INFORME_MS - (Date.now() - arranque));
     const tope = new Promise((r) => setTimeout(() => r(null), restante));
     inf = await Promise.race([informe.informeFresco(dni).catch(() => null), tope]);
@@ -1140,12 +1143,12 @@ async function armarScoring(dni, completo, cuilAportado) {
   const cuitDerivado = !reales.has(cuit || '');
   const nombreCoincide = !!(nombreBcra && a && a.nombreCompleto && nombreBcra === normN(a.nombreCompleto));
   const nombreDiscrepa = !!(nombreBcra && a && a.nombreCompleto && nombreBcra !== normN(a.nombreCompleto));
-  /* TEST (BCRA_DETALLE=1): resto del informe de la Central de Deudores —
+  /* Resto del informe de la Central de Deudores —
    * cheques rechazados, dias de atraso, banderas de la entidad y los 24 meses
    * de historial. Va ANTES del veredicto porque un cheque con multa IMPAGA
    * (dato oficial, no de NOSIS) tiene que bajarlo. Siempre fresco, sin cache.
    * Ojo: el castigo por BCRA caido evita 3 requests al pedo. */
-  const sc = (process.env.BCRA_DETALLE === '1' && cuit && !bcraCaido())
+  const sc = (cuit && !bcraCaido())
     ? await consultarSituacion(cuit).catch(() => null)
     : null;
 
@@ -1255,7 +1258,11 @@ async function armarScoring(dni, completo, cuilAportado) {
     if (inf.endeudamiento) L.push(F('ENDEUDA.', inf.endeudamiento + '  (NOSIS)'));
     if (inf.laboral) L.push(F('LABORAL', inf.laboral + '  (NOSIS)'));
     if (inf.bureau) L.push(F('BUREAU', inf.bureau + '  (NOSIS)'));
-    if (inf.cheques) L.push(F('CHEQUES', inf.cheques + '  (NOSIS)'));
+    /* Si el BCRA trajo cheques, la linea de NOSIS va rotulada aparte: si no,
+     * quedaban "CHEQUES No existen cheques rechazados (NOSIS)" y abajo
+     * "CHEQUES BCRA 95 rechazados" contradiciendose sin explicacion. */
+    const hayChequesBcra = ((sc && sc.lineas) || []).some((l) => l.etiqueta === 'CHEQUES BCRA');
+    if (inf.cheques) L.push(F(hayChequesBcra ? 'CHEQUES NOSIS' : 'CHEQUES', inf.cheques + '  (NOSIS)'));
     if (inf.nse) L.push(F('NSE', inf.nse + '  (NOSIS)'));
     if (inf.score != null) L.push(F('SCORE NOSIS', String(inf.score) + '  (NOSIS, 1-999)'));
     /* Sin esto, un 404 del BCRA con informe NOSIS cacheado no aclara en
@@ -1319,7 +1326,7 @@ app.get('/scoring/:dni', soloLectura, async (q, s) => {
   try {
     const doc = normalizarDoc(q.params.dni);
     if (!doc.dni) return s.type('text/plain').send(doc.error + '\n');
-    const txt = await armarScoring(doc.dni, false, doc.cuil);
+    const txt = await armarScoring(doc.dni, false, doc.cuil, { soloOficial: q.query.oficial === '1' });
     /* El CUIL con DV roto se avisa en vez de caer en silencio al DNI: si el
      * usuario lo copio mal, tiene que verlo. */
     s.type('text/plain').send((doc.error ? doc.error + '\n\n' : '') + txt);

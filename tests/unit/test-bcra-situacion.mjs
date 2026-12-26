@@ -146,3 +146,24 @@ test('la situacion del BCRA sale siempre, antes de las ramas de ARGOS', () => {
   assert.match(srv, /SIT_BCRA = \{ 0:/, 'el mapa no contempla la situacion 0');
   assert.doesNotMatch(srv, /'DETALLE BCRA'/, 'quedo el rotulo viejo DETALLE BCRA');
 });
+
+test('/scoring oficial no espera NOSIS', () => {
+  const srv = fs.readFileSync(new URL('../../server.js', import.meta.url), 'utf8');
+  const ini = srv.indexOf('async function armarScoring');
+  const cuerpo = srv.slice(ini, srv.indexOf('/* GET /cartera/:dni', ini));
+  assert.match(cuerpo, /const soloOficial = !!opciones\.soloOficial/, 'falta el modo oficial');
+  assert.match(cuerpo, /if \(!inf && !soloOficial\) \{/, 'el modo oficial sigue esperando el informe');
+  assert.match(srv, /oficial === '1'/, 'la ruta no lee ?oficial=1');
+  const bot = fs.readFileSync(new URL('../../bot/stock.js', import.meta.url), 'utf8');
+  assert.match(bot, /\/scoring\/' \+ dni \+ '\?oficial=1/, 'el bot no pide el modo oficial');
+});
+
+test('el detalle del BCRA ya no depende de la flag', () => {
+  const srv = fs.readFileSync(new URL('../../server.js', import.meta.url), 'utf8');
+  assert.match(srv, /const sc = \(cuit && !bcraCaido\(\)\)/, 'el bloque sigue detras de BCRA_DETALLE');
+});
+
+test('si el BCRA trae cheques, la linea NOSIS se rotula CHEQUES NOSIS', () => {
+  const srv = fs.readFileSync(new URL('../../server.js', import.meta.url), 'utf8');
+  assert.match(srv, /hayChequesBcra \? 'CHEQUES NOSIS' : 'CHEQUES'/);
+});
