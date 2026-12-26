@@ -20,6 +20,7 @@ import * as vehiculos from './lib/vehiculos.js';
 import { renderizar } from './lib/informe.js';
 import { lineasCartera } from './lib/cartera.js';
 import { consultarBcra, bcraCaido } from './lib/fuentes.js';
+import { consultarSituacion } from './lib/bcra-situacion.js';
 import { dv as dvCuil } from './lib/validar.js';
 import { fichaDetalle } from './lib/ficha.js';
 import { calcular as calcularCobertura } from './lib/cobertura.js';
@@ -1252,6 +1253,18 @@ async function armarScoring(dni, completo, cuilAportado) {
     } else {
       L.push(F('SITUACION', '\u{2B1C} NO DISPONIBLE (' + (b && b.detalle) + ')'));
       L.push(F('NOSIS', textoNosis(dni)));
+    }
+  }
+
+  /* TEST (BCRA_DETALLE=1): el resto del informe de la Central de Deudores —
+   * cheques rechazados, dias de atraso, banderas de la entidad y los 24 meses
+   * de historial. Es lo mismo que publica bcra.gob.ar/situacion-crediticia y
+   * que hoy se tiraba. Fuera del bloque NOSIS para que salga tambien sin informe. */
+  if (process.env.BCRA_DETALLE === '1' && cuit && !bcraCaido()) {
+    const sc = await consultarSituacion(cuit).catch(() => null);
+    for (const l of (sc && sc.lineas) || []) {
+      if (l.etiqueta) L.push(F(l.etiqueta, l.valor));
+      else L.push('   ' + l.valor);
     }
   }
 

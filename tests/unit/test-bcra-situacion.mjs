@@ -1,0 +1,118 @@
+/* RED/GREEN — datos de la Central de Deudores que hoy se tiran a la basura.
+ *
+ * La consulta publica del BCRA (bcra.gob.ar/situacion-crediticia) muestra
+ * exactamente el informe de la API centraldedeudores, endpoint por endpoint:
+ * situacion por entidad con sus banderas, cheques rechazados y los 24 meses
+ * de historial. Nuestro codigo solo lee entidad/situacion/monto del periodo
+ * actual: pierde dias de atraso, refinanciaciones, recategorizacion
+ * obligatoria, situacion juridica, irrecuperable por disposicion tecnica,
+ * revisión, proceso judicial, cheques y todo el historial.
+ *
+ * Fixtures recortados de respuestas reales (GIRARD 20424769542, y un caso con
+ * cheques armado sobre el ejemplo del manual oficial).
+ *
+ * Run: node --test tests/unit/test-bcra-situacion.mjs
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { resumir } from '../../lib/bcra-situacion.js';
+
+const deudas = {
+  status: 200,
+  results: {
+    identificacion: 20424769542,
+    denominacion: 'GIRARD JOSE RAMON',
+    periodos: [{
+      periodo: '202610',
+      entidades: [
+        { entidad: 'RECUPERO DE ACTIVOS FIDEICOMISO FINANCIERO', situacion: 5, monto: 123.0, diasAtrasoPago: 0, refinanciaciones: true, recategorizacionOblig: false, situacionJuridica: false, irrecDisposicionTecnica: false, enRevision: false, procesoJud: false },
+        { entidad: 'NARANJA DIGITAL CIA FINANCIERA', situacion: 5, monto: 44.0, diasAtrasoPago: 95, refinanciaciones: false, recategorizacionOblig: true, situacionJuridica: true, irrecDisposicionTecnica: false, enRevision: false, procesoJud: true }
+      ]
+    }]
+  }
+};
+
+const cheques = {
+  status: 200,
+  results: {
+    identificacion: 20424769542,
+    denominacion: 'GIRARD JOSE RAMON',
+    causales: [{
+      causal: 'SIN FONDOS',
+      entidades: [{
+        entidad: 11,
+        detalle: [
+          { nroCheque: 752395, fechaRechazo: '2026-11-04', monto: 150000, fechaPago: null, fechaPagoMulta: null, estadoMulta: 'IMPAGA', ctaPersonal: true },
+          { nroCheque: 752401, fechaRechazo: '2026-10-22', monto: 330000, fechaPago: '2026-10-30', fechaPagoMulta: null, estadoMulta: 'IMPAGA', ctaPersonal: true }
+        ]
+      }]
+    }]
+  }
+};
+
+const historicas = {
+  status: 200,
+  results: {
+    identificacion: 20424769542,
+    denominacion: 'GIRARD JOSE RAMON',
+    periodos: [
+      ...Array.from({ length: 14 }, () => ({ periodo: '202510', entidades: [{ entidad: 'X', situacion: 5, monto: 1 }] })),
+      ...Array.from({ length: 10 }, () => ({ periodo: '202503', entidades: [{ entidad: 'X', situacion: 1, monto: 1 }] }))
+    ]
+  }
+};
+
+const etiquetas = (lineas) => lineas.map(l => l.etiqueta);
+
+test('los dias de atraso no se pierden', () => {
+  const l = resumir({ deudas });
+  const atraso = l.find(x => x.etiqueta === 'ATRASO');
+  assert.ok(atraso, 'falta la linea ATRASO con el maximo de diasAtrasoPago');
+  assert.match(atraso.valor, /95/);
+});
+
+test('las banderas de la entidad se informan', () => {
+  const txt = JSON.stringify(resumir({ deudas }));
+  for (const palabra of ['refinanciada', 'recategorizacion obligatoria', 'situacion juridica', 'proceso judicial']) {
+    assert.match(txt, new RegExp(palabra, 'i'), 'falta la bandera: ' + palabra);
+  }
+});
+
+test('cheques rechazados: monto, causal y multa impaga', () => {
+  const l = resumir({ deudas, cheques });
+  const ch = l.find(x => x.etiqueta === 'CHEQUES BCRA');
+  assert.ok(ch, 'falta la linea de cheques rechazados');
+  assert.match(ch.valor, /2 rechazados/);
+  assert.match(ch.valor, /\$ ?480\.000/);
+  const det = l.filter(x => x.etiqueta === '');
+  assert.ok(det.some(d => /SIN FONDOS/.test(d.valor) && /150\.000/.test(d.valor) && /multa IMPAGA/.test(d.valor)), 'falta el detalle por cheque');
+  assert.ok(det.some(d => /30\/10\/2026/.test(d.valor)), 'falta la fecha de pago del cheque levantado');
+});
+
+test('pagado sin multa impaga cuenta distinto que impago', () => {
+  const l = resumir({ deudas: null, cheques });
+  assert.match(l[0].valor, /1 pagado|1 levantado/i);
+});
+
+test('historial: meses en la peor situacion', () => {
+  const l = resumir({ deudas, historicas });
+  const h = l.find(x => x.etiqueta === 'HISTORIAL');
+  assert.ok(h, 'falta la linea HISTORIAL');
+  assert.match(h.valor, /14 de 24 meses en situacion 5/);
+});
+
+test('sin cheques (404) no se inventa linea', () => {
+  const l = resumir({ deudas, cheques: { status: 404, errorMessages: ['No se encontró datos'] } });
+  assert.ok(!etiquetas(l).includes('CHEQUES BCRA'));
+});
+
+test('todo vacio devuelve lista vacia', () => {
+  assert.deepEqual(resumir({}), []);
+});
+
+test('multa paga se informa con su fecha', () => {
+  const ch = { status: 200, results: { causales: [{ causal: 'SIN FONDOS', entidades: [{ entidad: 1, detalle: [
+    { nroCheque: 536, fechaRechazo: '2022-02-25', monto: 1152810, fechaPago: null, fechaPagoMulta: '2022-03-10', estadoMulta: null }] }] }] } };
+  const det = resumir({ cheques: ch }).filter(x => x.etiqueta === '');
+  assert.match(det[0].valor, /multa paga 10\/03\/2022/);
+});
