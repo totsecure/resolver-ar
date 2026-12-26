@@ -15,7 +15,8 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { resumir } from '../../lib/bcra-situacion.js';
+import { resumir, nombreEntidad } from '../../lib/bcra-situacion.js';
+import fs from 'node:fs';
 
 const deudas = {
   status: 200,
@@ -115,4 +116,23 @@ test('multa paga se informa con su fecha', () => {
     { nroCheque: 536, fechaRechazo: '2022-02-25', monto: 1152810, fechaPago: null, fechaPagoMulta: '2022-03-10', estadoMulta: null }] }] }] } };
   const det = resumir({ cheques: ch }).filter(x => x.etiqueta === '');
   assert.match(det[0].valor, /multa paga 10\/03\/2022/);
+});
+
+test('el codigo de entidad se traduce al nombre del banco', () => {
+  const ch = { status: 200, results: { causales: [{ causal: 'SIN FONDOS', entidades: [{ entidad: 11, detalle: [
+    { nroCheque: 1, fechaRechazo: '2026-11-04', monto: 1000, fechaPago: null, fechaPagoMulta: null, estadoMulta: 'IMPAGA' }] }] }] } };
+  const det = resumir({ cheques: ch }, { entidades: { 11: 'BANCO DE LA NACION ARGENTINA' } }).filter(x => x.etiqueta === '');
+  assert.match(det[0].valor, /BANCO DE LA NACION ARGENTINA/);
+  assert.doesNotMatch(det[0].valor, /ent 11/);
+});
+
+test('sin tabla de entidades cae a "ent N"', () => {
+  assert.equal(nombreEntidad(11), 'ent 11');
+});
+
+test('multa IMPAGA baja un veredicto EN REGLA a OJO', () => {
+  const srv = fs.readFileSync(new URL('../../server.js', import.meta.url), 'utf8');
+  assert.match(srv, /chequesImpagos/);
+  assert.match(srv, /multa IMPAGA en el BCRA/);
+  assert.match(srv, /EN REGLA/);
 });

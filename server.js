@@ -1140,6 +1140,15 @@ async function armarScoring(dni, completo, cuilAportado) {
   const cuitDerivado = !reales.has(cuit || '');
   const nombreCoincide = !!(nombreBcra && a && a.nombreCompleto && nombreBcra === normN(a.nombreCompleto));
   const nombreDiscrepa = !!(nombreBcra && a && a.nombreCompleto && nombreBcra !== normN(a.nombreCompleto));
+  /* TEST (BCRA_DETALLE=1): resto del informe de la Central de Deudores —
+   * cheques rechazados, dias de atraso, banderas de la entidad y los 24 meses
+   * de historial. Va ANTES del veredicto porque un cheque con multa IMPAGA
+   * (dato oficial, no de NOSIS) tiene que bajarlo. Siempre fresco, sin cache.
+   * Ojo: el castigo por BCRA caido evita 3 requests al pedo. */
+  const sc = (process.env.BCRA_DETALLE === '1' && cuit && !bcraCaido())
+    ? await consultarSituacion(cuit).catch(() => null)
+    : null;
+
   const cuilSeguro = !nombreDiscrepa && !!(informeCuilProbado(infT, cuitsProbados) || nombreCoincide
     || (cuilFuente && !cuitDerivado));
 
@@ -1182,7 +1191,13 @@ async function armarScoring(dni, completo, cuilAportado) {
 
   /* El veredicto va aparte (marcador VEREDICTO:) para que el bot lo pueda poner
    * en negrita y con barras de color FUERA del <pre>: adentro no admite HTML. */
-  if (ver) L.push('VEREDICTO: ' + ver);
+  /* Cheque rechazado con multa IMPAGA: es dato del BCRA y hasta ahora no movia
+   * nada. Nunca sube a verde: baja un "EN REGLA" a amarillo con el motivo. */
+  const chequesImpagos = (sc && sc.chequesImpagos) || 0;
+  const verFinal = chequesImpagos && ver && /EN REGLA/.test(ver)
+    ? '\u{1F7E8} OJO (' + chequesImpagos + (chequesImpagos === 1 ? ' cheque rechazado' : ' cheques rechazados') + ' con multa IMPAGA en el BCRA)'
+    : ver;
+  if (verFinal) L.push('VEREDICTO: ' + verFinal);
   L.push('', '=== SCORING CREDITICIO (BCRA) ===');
 
 
@@ -1256,16 +1271,12 @@ async function armarScoring(dni, completo, cuilAportado) {
     }
   }
 
-  /* TEST (BCRA_DETALLE=1): el resto del informe de la Central de Deudores —
-   * cheques rechazados, dias de atraso, banderas de la entidad y los 24 meses
-   * de historial. Es lo mismo que publica bcra.gob.ar/situacion-crediticia y
-   * que hoy se tiraba. Fuera del bloque NOSIS para que salga tambien sin informe. */
-  if (process.env.BCRA_DETALLE === '1' && cuit && !bcraCaido()) {
-    const sc = await consultarSituacion(cuit).catch(() => null);
-    for (const l of (sc && sc.lineas) || []) {
-      if (l.etiqueta) L.push(F(l.etiqueta, l.valor));
-      else L.push('   ' + l.valor);
-    }
+
+  /* Bloque crudo del BCRA (test): se imprime aparte del NOSIS para que salga
+   * tambien sin informe cacheado. */
+  for (const l of (sc && sc.lineas) || []) {
+    if (l.etiqueta) L.push(F(l.etiqueta, l.valor));
+    else L.push('   ' + l.valor);
   }
 
   /* Cartera NUESTRA: SOLO interna. El titular pidio que el bot de Telegram sea
